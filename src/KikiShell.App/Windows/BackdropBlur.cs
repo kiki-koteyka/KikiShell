@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -21,6 +21,7 @@ namespace KikiShell.App.Windows;
 internal sealed class BackdropBlur : IDisposable
 {
     private readonly Window _window;
+    private Microsoft.UI.Dispatching.DispatcherQueueController? _dispatcherQueue;
     private Compositor? _compositor;
     private DesktopWindowTarget? _target;
     private CompositionEffectBrush? _brush;
@@ -40,6 +41,8 @@ internal sealed class BackdropBlur : IDisposable
 
             if (_compositor is null)
             {
+                // WinRT-объекты требуют DispatcherQueue на текущем потоке
+                _dispatcherQueue ??= Microsoft.UI.Dispatching.DispatcherQueueController.CreateOnCurrentThread();
                 _compositor = new Compositor();
                 var interop = _compositor.As<ICompositorDesktopInterop>();
                 _target = interop.CreateDesktopWindowTarget(hwnd, false);
@@ -51,7 +54,7 @@ internal sealed class BackdropBlur : IDisposable
                     BorderMode = Microsoft.Graphics.Canvas.Effects.EffectBorderMode.Hard,
                 };
                 var factory = _compositor.CreateEffectFactory(
-                    blur, new[] { "GaussianBlurEffect.BlurAmount" });
+                    blur, new[] { "BlurAmount" });
                 _brush = factory.CreateBrush();
                 _brush.SetSourceParameter("backdrop", _compositor.CreateHostBackdropBrush());
 
@@ -69,7 +72,7 @@ internal sealed class BackdropBlur : IDisposable
             }
             else
             {
-                _brush!.Properties.InsertScalar("GaussianBlurEffect.BlurAmount", (float)radiusPx);
+                _brush!.Properties.InsertScalar("BlurAmount", (float)radiusPx);
                 _radius = radiusPx;
                 Log.Write($"blur: r={radiusPx:0}");
             }
@@ -98,6 +101,7 @@ internal sealed class BackdropBlur : IDisposable
             _window.SizeChanged -= OnSizeChanged;
             if (_target is not null) _target.Root = null;
             _sprite = null; _brush = null; _target = null; _compositor = null;
+            _radius = 0;
             Log.Write("blur: detached");
         }
         catch { }

@@ -34,10 +34,10 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         _autoHide.Tick += (_, _) =>
         {
             _autoHide.Stop();
-            if (!IsInteracting())
-                HideFlyout();
+            if (IsInteracting()) _autoHide.Start(); else HideFlyout();
         };
         MouseEnter += (_, _) => KeepOpen();
+        MouseMove += (_, _) => { if (IsVisible) KeepOpen(); };
         MouseLeave += (_, _) => RestartAutoHide();
         IsVisibleChanged += (_, _) => { if (!IsVisible) _dragging = false; };
         VolumeService.Instance.Updated += OnUpdated;
@@ -47,6 +47,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
             RestoreNativeOsd();
             _blur.Dispose();
             _autoHide.Stop();
+            if (_mixer is { } m) { m.Close(); _mixer = null; }
         };
         WatchMasterDrag();
         UpdateContent(VolumeService.Instance.Snapshot(refreshSessions: false));
@@ -67,6 +68,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     public void HideFlyout()
     {
+        RestoreNativeOsd();
         _autoHide.Stop();
         _motion.Hide();
         if (_mixer is { IsOpen: true } mixer) mixer.Hide();
@@ -81,13 +83,13 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     private void KeepOpen()
     {
-        _autoHide.Stop();
-        _motion.Show();
+        _autoHide.Stop(); // показом управляет ShowFlyout; _motion.Show здесь застревал
     }
 
     private static bool PointerInside(Window window)
     {
-        if (!window.IsVisible) return false;
+        if (!window.IsVisible || !window.IsLoaded
+            || window.ActualWidth <= 0 || window.ActualHeight <= 0) return false;
 
         var point = Mouse.GetPosition(window);
         return point.X >= 0 && point.Y >= 0
@@ -114,18 +116,30 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     private void ApplyBlur()
     {
         var radius = Services.FlyoutHost.FlyoutBlurRadius;
-        if (radius > 0)
+        try
         {
-            // Системный backdrop глушим: слой размытия даёт композиция, два бэкдропа конфликтуют.
-            SystemBackdropType = MicaWPF.Core.Enums.BackdropType.None;
-            MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(this, MicaWPF.Core.Enums.BackdropType.None);
-            Background = System.Windows.Media.Brushes.Transparent;
-            _blur.SetRadius(radius);
+            if (radius > 0)
+            {
+                // Системный backdrop глушим: слой размытия даёт композиция, два бэкдропа конфликтуют.
+                SystemBackdropType = MicaWPF.Core.Enums.BackdropType.None;
+                MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(this, MicaWPF.Core.Enums.BackdropType.None);
+                Background = System.Windows.Media.Brushes.Transparent;
+                _blur.SetRadius(radius);
+            }
+            else if (_blur.IsActive)
+            {
+                _blur.SetRadius(0);
+                Background = System.Windows.Media.Brushes.Transparent;
+            }
         }
-        else if (_blur.IsActive)
+        catch (Exception ex)
         {
+            Log.Write($"blur apply FAIL {ex.Message}");
+            // откат: без прозрачности и без размытия, системная схема
             _blur.SetRadius(0);
-            Background = System.Windows.Media.Brushes.Transparent;
+            Background = (System.Windows.Media.Brush)FindResource("Surface");
+            SystemBackdropType = MicaWPF.Core.Enums.BackdropType.Acrylic;
+            MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(this, MicaWPF.Core.Enums.BackdropType.Acrylic);
         }
     }
 
@@ -142,7 +156,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         try
         {
             if (snapshot is not { } snap) return;
-            MasterSlider.Value = snap.Master;
+            if (!_dragging) MasterSlider.Value = snap.Master; // во время drag'а слайдер не прыгает
             MasterPercent.Text = ((int)Math.Round(snap.Master * 100)).ToString();
             SetSpeakerGlyph(snap.Muted);
         }
@@ -171,6 +185,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
                 // свежий замер с воркера: кэш мог быть снят до того, как drag доехал до CoreAudio — иначе отскок
                 UpdateContent(VolumeService.Instance.SnapshotLive()
                     ?? VolumeService.Instance.Snapshot(refreshSessions: false));
+                RestartAutoHide(); // таймер не должен умирать после drag'а
             }), true);
     }
 
@@ -178,6 +193,8 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     private void MuteClicked(object sender, RoutedEventArgs e)
     {
+        _muted = !_muted;
+        SetSpeakerGlyph(_muted); // оптимистично: не ждём VolumeService.Updated
         VolumeService.Instance.ToggleMute();
     }
 
@@ -185,7 +202,6 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     {
         if (_updatingUi) return;
         MasterPercent.Text = ((int)Math.Round(e.NewValue * 100)).ToString();
-        SetSpeakerGlyph(_muted);
         VolumeService.Instance.SetMaster(e.NewValue);
     }
 
@@ -194,7 +210,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         KeepOpen();
         try
         {
-            _mixer ??= CreateMixer();
+            if (_mixer is null || !_mixer.IsLoaded) _mixer = CreateMixer(); // закрытое окно нельзя показать
             if (_mixer.IsOpen)
             {
                 _mixer.Hide();
@@ -234,7 +250,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     private void RotateChevron(double angle)
     {
-        var animation = new DoubleAnimation(angle, TimeSpan.FromMilliseconds(150))
+        var animation = new DoubleAnimation(ChevronRotation.Angle, angle, TimeSpan.FromMilliseconds(150))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             FillBehavior = FillBehavior.Stop,
@@ -248,22 +264,18 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     // Сдвигаем его за экран и делаем проницаемым, при закрытии окна восстанавливаем.
 
     private static IntPtr? _osdIsland;
-    private static NativeRect _osdRect;
-    private static int _osdExStyle;
     private static bool _osdHidden;
 
     private static void HideNativeOsd()
     {
         try
         {
-            var island = _osdIsland ??= FindOsdIsland();
-            if (island == IntPtr.Zero) { _osdIsland = null; return; }
+            // XAML-остров контентный: позиция живёт в composition, SetWindowPos его не двигает.
+            // HideVolumeOSD на Win11 скрывает через SW_MINIMIZE, возвращает через SW_RESTORE.
+            var island = _osdIsland = FindOsdIsland(); // без ??=: ручка могла протухнуть
+            if (island is not { } handle || handle == IntPtr.Zero) return;
             if (_osdHidden) return;
-            if (!GetWindowRect(island, out _osdRect)) return;
-            _osdExStyle = GetWindowLong(island, GwlExStyle);
-            SetWindowPos(island, IntPtr.Zero, -99999, -99999, 0, 0,
-                SwpNoSize | SwpNoZOrder | SwpNoActivate);
-            SetWindowLong(island, GwlExStyle, _osdExStyle | WsExLayered | WsExTransparent);
+            if (!ShowWindow(handle, SwMinimize)) return;
             _osdHidden = true;
             Log.Write("osd: native hidden");
         }
@@ -275,19 +287,15 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         if (!_osdHidden) return;
         try
         {
-            if (_osdIsland is { } island && island != IntPtr.Zero)
-            {
-                SetWindowPos(island, IntPtr.Zero, _osdRect.Left, _osdRect.Top, 0, 0,
-                    SwpNoSize | SwpNoZOrder | SwpNoActivate);
-                SetWindowLong(island, GwlExStyle, _osdExStyle);
-            }
+            if (_osdIsland is { } island && island != IntPtr.Zero && IsWindow(island))
+                ShowWindow(island, SwRestore);
             Log.Write("osd: native restored");
         }
         catch (Exception ex) { Log.Write($"osd: restore FAIL {ex.Message}"); }
         finally
         {
             _osdHidden = false;
-            _osdIsland = null; // ручка могла протухнуть — при следующем показе ищем заново
+            _osdIsland = null;
         }
     }
 
@@ -311,12 +319,8 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         return IntPtr.Zero;
     }
 
-    private const int GwlExStyle = -20;
-    private const int WsExLayered = 0x80000;
-    private const int WsExTransparent = 0x20;
-    private const uint SwpNoSize = 0x1;
-    private const uint SwpNoZOrder = 0x4;
-    private const uint SwpNoActivate = 0x10;
+    private const int SwMinimize = 6;
+    private const int SwRestore = 9;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
@@ -325,14 +329,11 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string? className, string? windowName);
 
     [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    private static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-    private static extern int GetWindowLong(IntPtr window, int index);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
-    private static extern int SetWindowLong(IntPtr window, int index, int value);
 }

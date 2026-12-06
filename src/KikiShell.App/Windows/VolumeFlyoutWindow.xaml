@@ -117,7 +117,7 @@
                           StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                 </Button>
                 <Slider x:Name="MasterSlider" Grid.Column="1" AutomationProperties.Name="Общая громкость" Style="{StaticResource VolSlider}" Minimum="0" Maximum="1"
-                        IsMoveToPointEnabled="True" VerticalAlignment="Center" Margin="8,0" ValueChanged="MasterChanged"/>
+                        IsMoveToPointEnabled="False" VerticalAlignment="Center" Margin="8,0" ValueChanged="MasterChanged"/>
                 <TextBlock x:Name="MasterPercent" Grid.Column="2" Margin="0,0,4,0" Text="50" FontSize="13" Foreground="{StaticResource Secondary}"
                            Width="40" TextAlignment="Right" VerticalAlignment="Center"/>
                 <Button x:Name="ExpandButton" Grid.Column="3" Style="{StaticResource Round}" AutomationProperties.Name="Список приложений" Click="ExpandClicked" Width="40" Height="40" VerticalAlignment="Center" Padding="0" Margin="2">
