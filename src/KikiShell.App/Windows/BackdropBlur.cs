@@ -56,6 +56,10 @@ internal sealed class BackdropBlur : IDisposable
                 var factory = _compositor.CreateEffectFactory(
                     blur, new[] { "BlurAmount" });
                 _brush = factory.CreateBrush();
+                // Флаг DWM должен стоять ДО создания host backdrop brush, иначе E_ACCESSDENIED.
+                var hwnd0 = new WindowInteropHelper(_window).Handle;
+                var on0 = 1;
+                _ = DwmSetWindowAttribute(hwnd0, DwmwaUseHostBackdropBrush, ref on0, sizeof(int));
                 _brush.SetSourceParameter("backdrop", _compositor.CreateHostBackdropBrush());
 
                 _sprite = _compositor.CreateSpriteVisual();
