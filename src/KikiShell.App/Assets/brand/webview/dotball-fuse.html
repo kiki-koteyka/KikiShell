@@ -1,0 +1,64 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>Fuse Soft Dotball</title>
+<style>html,body{margin:0;overflow:hidden;background:transparent}
+canvas{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scaleX(-1)}</style><canvas></canvas>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
+const q=new URLSearchParams(location.search), color=q.get('color')==='black'?'#000':'#fff';
+const outline=new Path2D('M15 16H37Q42 16 46 20L62 36Q65 39 70 39H80Q90 39 90 49V51Q90 61 80 61H70Q65 61 62 64L46 80Q42 84 37 84H15Q10 84 14 79L39 54Q43 50 39 46L14 21Q10 16 15 16Z'), points=[];
+const step=2.4, tau=2*Math.PI, flight=1.5, stagger=.3, melt=.85;
+const smooth=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
+for(let y=1.2;y<100;y+=step)for(let x=1.2;x<100;x+=step){
+ if(ctx.isPointInPath(outline,x,y))points.push({x,y});
+}
+points.forEach((p,i)=>{
+ const v=1-2*(i+.5)/points.length, a=Math.PI*(1+Math.sqrt(5))*i, r=36*Math.sqrt(1-v*v);
+ Object.assign(p,{bx:r*Math.cos(a),by:36*v,bz:r*Math.sin(a),delay:stagger*((i*0.61803398875)%1)});
+});
+let origin=performance.now(), started=null, phase='ball';
+const now=()=> (performance.now()-origin)/1000;
+function notify(type,detail){
+ window.dispatchEvent(new CustomEvent(type.replace(':','-'),{detail}));
+ if(parent!==window)parent.postMessage({source:'kiki-dotball',type,detail},'*');
+}
+window.kikiState=()=>({phase,done:phase==='logo',t:now(),flyAt:started});
+window.startFly=()=>{if(started!==null)return false;started=now();phase='fly';notify('kiki:fly-start',kikiState());return true};
+window.resetFly=()=>{started=null;phase='ball';origin=performance.now()};
+addEventListener('message',e=>{
+ if(e.source!==parent)return;
+ if(e.data?.type==='kiki:fly')startFly();
+ if(e.data?.type==='kiki:reset')resetFly();
+ if(e.data?.type==='kiki:state')notify('kiki:state',kikiState());
+});
+let w,h,dpr;
+function resize(){w=innerWidth;h=innerHeight;dpr=devicePixelRatio||1;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);canvas.style.width=w+'px';canvas.style.height=h+'px'}
+addEventListener('resize',resize);resize();
+function circles(t,elapsed,radius){
+ const angle=t*1.15,c=Math.cos(angle),s=Math.sin(angle),tilt=Math.sin(t*.5)*.22,ct=Math.cos(tilt),st=Math.sin(tilt);
+ ctx.beginPath();
+ for(const p of points){
+  const x=p.bx*c+p.bz*s,z=p.bz*c-p.bx*s,y=p.by*ct-z*st,depth=p.by*st+z*ct;
+  const a=smooth((elapsed-p.delay)/flight), factor=120/(120-depth*(1-a));
+  const px=50+((1-a)*x+a*(p.x-50))*factor,py=50+((1-a)*y+a*(p.y-50))*factor;
+  const r=radius*factor;ctx.moveTo(px+r,py);ctx.arc(px,py,r,0,tau);
+ }
+ ctx.fill();
+}
+function draw(){
+ const t=now(),auto=Number(q.get('auto'));if(started===null&&auto>0&&t>=auto)startFly();
+ const elapsed=started===null?-1:t-started;
+ const next=elapsed<0?'ball':elapsed<flight+stagger?'fly':elapsed<flight+stagger+melt?'merge':'logo';
+ const changed=phase!==next;phase=next;
+ ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
+ const scale=Math.min(w,h)*dpr*.985/100;
+ ctx.setTransform(scale,0,0,scale,(canvas.width-100*scale)/2,(canvas.height-100*scale)/2);ctx.fillStyle=color;
+ if(phase==='logo')ctx.fill(outline);
+ else if(phase==='merge'){
+  const u=smooth((elapsed-flight-stagger)/melt),r=.68+4.8*u;
+  ctx.save();ctx.clip(outline);circles(t,elapsed,r);ctx.restore();
+  if(u>.55){ctx.globalAlpha=smooth((u-.55)/.45);ctx.fill(outline);ctx.globalAlpha=1}
+ }else circles(t,elapsed,.68);
+ if(changed&&phase==='logo')notify('kiki:logo-ready',kikiState());
+ requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></html>

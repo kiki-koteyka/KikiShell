@@ -1,0 +1,4 @@
+LIBRARY KikiTbSvc
+EXPORTS
+    DllGetClassObject PRIVATE
+    KikiTbHookProc PRIVATE

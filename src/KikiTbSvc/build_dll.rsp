@@ -1,0 +1,44 @@
+/nologo
+/std:c++20
+/EHsc
+/W3
+/bigobj
+/DUNICODE
+/D_UNICODE
+/DWIN32_LEAN_AND_MEAN
+/DNOMINMAX
+/DRPCPROXY_ENABLE_CPP_NO_CINTERFACE
+/DENTRY_PREFIX=PSFactory_
+"/IC:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207/include"
+"/IC:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/um"
+"/IC:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/shared"
+"/IC:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/ucrt"
+"/IC:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/winrt"
+"/IC:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/cppwinrt"
+"/IC:/KikiShell/src/KikiTbSvc/vcpkg_installed/x64-windows/include"
+/LD
+dllmain.cpp
+tapsite.cpp
+visualtree.cpp
+service.cpp
+TaskbarAppearanceService.cpp
+KikiTbSvc_i.c
+KikiTbSvc_p.c
+dlldata.c
+/Foout\
+/Feout\KikiTbSvc.dll
+/link
+/MACHINE:X64
+/DEF:KikiTbSvc.def
+"/LIBPATH:C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207/lib/x64"
+"/LIBPATH:C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/um/x64"
+"/LIBPATH:C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/ucrt/x64"
+"/LIBPATH:C:/KikiShell/src/KikiTbSvc/vcpkg_installed/x64-windows/lib"
+detours.lib
+windowsapp.lib
+ole32.lib
+oleaut32.lib
+user32.lib
+runtimeobject.lib
+advapi32.lib
+rpcrt4.lib

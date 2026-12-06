@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- WinAppSDK (приходит с Win2D) включает CsWinRT-проекцию WebView2 и выкидывает
+         WebView2.Wpf.dll из ссылок — XAML не компилируется. Выключаем: нам нужна WPF-сборка. -->
+    <WebView2EnableCsWinRTProjection>false</WebView2EnableCsWinRTProjection>
+    <!-- MrtCore/PriGen требует VS Appx-пакета (нет в dotnet SDK) — мы не MSIX, генерация не нужна -->
+    <EnableCoreMrtTooling>false</EnableCoreMrtTooling>
+    <EnablePriGenTooling>false</EnablePriGenTooling>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>Assets/KikiShell.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MicaWPF" Version="6.3.2" />
+    <Resource Include="Assets/KikiShell.png;Assets/KikiShell.ico;Assets/brand/K-tile-48.png;Assets/brand/K-rounded-black-48.png;Assets/brand/Fuse-Soft-48-dark.png" />
+    <Content Include="Assets/brand/webview/dotball-fuse.html" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2651.64" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.3.2" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,78 @@
+﻿<controls:MicaWindow x:Class="KikiShell.App.Windows.MixerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:KikiShell.App.Windows" xmlns:grab="clr-namespace:KikiShell.App"
+        xmlns:controls="clr-namespace:MicaWPF.Controls;assembly=MicaWPF"
+        Title="KikiShell Микшер" Width="388" SizeToContent="Height"
+        WindowStyle="None"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" SystemBackdropType="Acrylic" ResizeMode="NoResize"
+        TextOptions.TextRenderingMode="ClearType" TextOptions.TextFormattingMode="Ideal"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True" SnapsToDevicePixels="True"
+       
+        Focusable="False" AutomationProperties.Name="Микшер">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Surface" Color="#F00D0D0D"/>
+        <SolidColorBrush x:Key="Stroke" Color="#2E262626"/>
+        <SolidColorBrush x:Key="Secondary" Color="#B8B8B8"/>
+        <SolidColorBrush x:Key="Accent" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>
+        <SolidColorBrush x:Key="Track" Color="#2E8A8A8A"/>
+<Style x:Key="VolSlider" TargetType="Slider">
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="IsMoveToPointEnabled" Value="False"/>
+            <Setter Property="grab:SliderGrab.Enabled" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid>
+                            <local:VolumeLine IsHitTestVisible="False" Appearance="{DynamicResource FlyoutVolumeAppearance}"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" IsTabStop="False">
+                                        <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                                            <Grid ClipToBounds="True">
+                                                
+                                            </Grid>
+                                        </ControlTemplate></RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" IsTabStop="False">
+                                        <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                                            <Grid ClipToBounds="True">
+                                                
+                                            </Grid>
+                                        </ControlTemplate></RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="24" Height="38" Focusable="False" IsTabStop="False">
+                                        <Thumb.Template><ControlTemplate TargetType="Thumb">
+                                            <Rectangle Fill="Transparent"/>
+                                        </ControlTemplate></Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border x:Name="BorderCard" Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="1"
+            CornerRadius="12" Opacity="0" RenderTransformOrigin="0.5,1">
+        <Border.RenderTransform><TranslateTransform x:Name="Slide"/></Border.RenderTransform>
+        <StackPanel>
+            <TextBlock x:Name="EmptyState"
+                       Text="Нет приложений с аудиосессиями"
+                       Foreground="{StaticResource Secondary}"
+                       Margin="16"
+                       Visibility="Collapsed"/>
+            <local:SmoothScrollViewer x:Name="SessionsScroll" MaxHeight="216" VerticalScrollBarVisibility="Hidden"
+                          HorizontalScrollBarVisibility="Disabled" Margin="10,10,10,4" Focusable="False">
+                <StackPanel x:Name="SessionsPanel"/>
+            </local:SmoothScrollViewer>
+            <Border Height="1" Background="{StaticResource Stroke}" Margin="0,4,0,0"/>
+        </StackPanel>
+    </Border>
+</controls:MicaWindow>

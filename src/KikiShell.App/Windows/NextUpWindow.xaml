@@ -1,0 +1,43 @@
+﻿<controls:MicaWindow x:Class="KikiShell.App.Windows.NextUpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"        xmlns:controls="clr-namespace:MicaWPF.Controls;assembly=MicaWPF"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KikiShell Up Next" Width="328" SizeToContent="Height"
+        WindowStyle="None"
+        ShowInTaskbar="False" ShowActivated="False" Topmost="True" SystemBackdropType="Acrylic" ResizeMode="NoResize"
+        TextOptions.TextRenderingMode="ClearType" TextOptions.TextFormattingMode="Ideal"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True" SnapsToDevicePixels="True"
+       
+        Focusable="False" AutomationProperties.Name="Смена трека">
+    
+    <Window.Resources>
+        <SolidColorBrush x:Key="Surface" Color="#F00D0D0D"/>
+        <SolidColorBrush x:Key="Stroke" Color="#2E262626"/>
+        <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>
+        <SolidColorBrush x:Key="Secondary" Color="#B8B8B8"/>
+        <SolidColorBrush x:Key="Muted" Color="#8A8A8A"/>
+        <SolidColorBrush x:Key="Raised" Color="#26FFFFFF"/>
+    </Window.Resources>
+    <Border x:Name="Card" Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="1"
+            CornerRadius="12" Padding="12" Opacity="0" RenderTransformOrigin="0.5,1">
+        <Border.RenderTransform><TranslateTransform x:Name="Slide"/></Border.RenderTransform>
+        <StackPanel>
+            <TextBlock Text="ТЕПЕРЬ ИГРАЕТ" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="2,0,0,8"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="CoverBorder" Grid.Column="0" Width="44" Height="44" CornerRadius="8" Background="{StaticResource Raised}">
+                    <Image x:Name="Cover" Stretch="UniformToFill" Visibility="Collapsed"/>
+                </Border>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="TrackTitle" Text="" Foreground="{StaticResource Ink}" FontSize="13.5"
+                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TrackArtist" Text="" Foreground="{StaticResource Secondary}" FontSize="12"
+                               Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </Border>
+</controls:MicaWindow>

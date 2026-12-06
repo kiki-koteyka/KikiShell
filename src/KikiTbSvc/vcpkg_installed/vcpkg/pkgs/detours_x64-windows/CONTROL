@@ -1,0 +1,7 @@
+Package: detours
+Version: 4.0.1
+Port-Version: 8
+Architecture: x64-windows
+Multi-Arch: same
+Abi: ec19720c8b1d17f5470558993badbb2c294b3c4c76273947e4e73974c6ae4d4f
+Description: Detours is a software package for monitoring and instrumenting API calls on Windows.

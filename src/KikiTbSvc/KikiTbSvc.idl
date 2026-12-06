@@ -1,0 +1,48 @@
+// KikiTb COM Interface Definition
+// Inspired by TranslucentTB ExplorerTAP/ITaskbarAppearanceService.idl
+
+import "oaidl.idl";
+import "ocidl.idl";
+
+[
+    object,
+    uuid(5bcf9150-c28a-4ef2-913c-4c3ea2f5ead0),
+    pointer_default(unique)
+]
+interface ITaskbarAppearanceService : IUnknown
+{
+    HRESULT SetTaskbarAppearance([in] HWND taskbar, [in] int brush, [in] UINT color);
+    HRESULT SetTaskbarBlur([in] HWND taskbar, [in] UINT color, [in] FLOAT blurAmount);
+    HRESULT ReturnTaskbarToDefaultAppearance([in] HWND taskbar);
+    HRESULT SetTaskbarBorderVisibility([in] HWND taskbar, [in] BOOL visible);
+    HRESULT RestoreAllTaskbarsToDefault();
+    HRESULT RestoreAllTaskbarsToDefaultWhenProcessDies([in] DWORD pid);
+};
+
+[
+    object,
+    uuid(7439a25f-6505-4361-abb2-dc2fa9f3a22a),
+    pointer_default(unique)
+]
+interface IVersionedApi : IUnknown
+{
+    HRESULT GetVersion([out] DWORD* apiVersion);
+};
+
+[
+    uuid(e22e715d-1c63-4da4-a445-78695330311e),
+    version(1.0)
+]
+library KikiTbLibrary
+{
+    importlib("stdole2.tlb");
+
+    [
+        uuid(50e9ab23-97b4-4dba-8f44-5cd342f30b78)
+    ]
+    coclass TaskbarAppearanceService
+    {
+        [default] interface ITaskbarAppearanceService;
+        interface IVersionedApi;
+    };
+};

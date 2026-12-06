@@ -1,0 +1,31 @@
+﻿<Window x:Class="KikiShell.App.SplashWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="KikiShell" Width="480" Height="480" WindowStyle="None" AllowsTransparency="False"
+        Background="#050505" ShowInTaskbar="False" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" Topmost="True">
+    <Grid x:Name="ShellHost">
+        <Grid x:Name="Root" Background="{x:Null}">
+            <!-- Плейсхолдер-шар: перекрывает пустоту, пока WebView2 не нарисовал первый кадр -->
+            <Ellipse x:Name="BallPlaceholder" Width="150" Height="150"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" Fill="#2A2A2A"/>
+            <!-- Векторный знак для хэндоффа: WebView2 не ресайзится (hwnd-контент),
+                 на logo-ready сцена заменяется этим Path и окно расширяется без пересчёта сцены. -->
+            <!-- Точное совпадение с HTML-кадром (замерено beam): Canvas 100x100,
+                 зеркало на Canvas, фиксированный Viewbox 472.8 = 480*0.985. -->
+            <Viewbox x:Name="VectorSign" Width="472.8" Height="472.8" Stretch="Fill"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Visibility="Collapsed" UseLayoutRounding="False">
+                <Canvas Width="100" Height="100" RenderTransformOrigin="0.5,0.5">
+                    <Canvas.RenderTransform>
+                        <ScaleTransform ScaleX="-1"/>
+                    </Canvas.RenderTransform>
+                    <Path Data="M15 16H37Q42 16 46 20L62 36Q65 39 70 39H80Q90 39 90 49V51Q90 61 80 61H70Q65 61 62 64L46 80Q42 84 37 84H15Q10 84 14 79L39 54Q43 50 39 46L14 21Q10 16 15 16Z"
+                          x:Name="VectorPath" Stretch="None"/>
+                </Canvas>
+            </Viewbox>
+            <wv2:WebView2 x:Name="Scene" xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+                          DefaultBackgroundColor="Transparent"/>
+        </Grid>
+    </Grid>
+</Window>
