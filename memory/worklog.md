@@ -1026,3 +1026,8 @@
 ## 2026-12-06 22:40 — запущен НОВЫЙ beam на OSD/флайаут/ревью (сообщение старому не доехало)
 - Три симтома юзера: нативный OSD виден поверх, наш флайаут не исчезает, «ещё много чего».
 - Новый beam-agent: расследование A (механизм скрытия XAML-острова — сверка с HideVolumeOSD, z-order, лог osd:), B (auto-hide цепочка: PointerInside на Topmost/прозрачном окне, KeepOpen-залипание), C (полный ревью восстановленного файла: MasterChanged vs SliderGrab, UpdateContent/глиф, дубли подписок). Отчёт build_out/beam-vfw2.md, код не применяет.
+
+## 2026-12-06 23:15 — пакет фиксов beam применён и закоммичен (d540d36, 8961ccb); PID 26512
+- 15 фиксов: OSD на SW_MINIMIZE/SW_RESTORE (SetWindowPos XAML-остров не двигает, HideVolumeOSD-схема), кэш без ??= + restore в HideFlyout, Tick сдвигает таймер при взаимодействии, KeepOpen без _motion.Show, MouseMove держит окно, PointerInside guards, DragCompleted→RestartAutoHide, микшер IsLoaded-пересоздание + Close в Closed, UpdateContent без прыжков в drag, MuteClicked оптимистичный глиф, RotateChevron From, XAML MoveToPoint=False.
+- BackdropBlur: DispatcherQueue = lifted Microsoft.UI.Dispatching.Controller (SDK-проекции CreateOnCurrentThread нет), фабрика "BlurAmount", DWM-флаг 17 ДО CreateHostBackdropBrush (было E_ACCESSDENIED), Dispose _radius=0, ApplyBlur fallback на Surface+Acrylic.
+- Сборка чисто, приложение с логом. Приёмка юзером: клавиша громкости → нативный OSD сворачивается; авто-скрытие после drag; blur радиусом.
