@@ -36,9 +36,12 @@ English | [Русский](README.ru.md)
 
 Download the latest build from [GitHub Releases](https://github.com/kiki-koteyka/KikiShell/releases).
 
-| Asset | How to run |
+| Asset | How to install / run |
 | --- | --- |
-| **`KikiShell-win-x64.zip`** | Self-contained Windows 11 x64 build (no .NET Runtime required). Unzip to any folder and run `KikiShell.App.exe`. Pass `--tray` (`KikiShell.App.exe --tray`) to start minimized to the system tray. |
+| **`KikiShell-setup-win-x64.exe`** | Recommended installer (no admin rights required; installs to `%LOCALAPPDATA%\Programs\KikiShell`, creates Start Menu / optional Desktop shortcut and optional `--tray` startup). Self-contained Windows 11 x64 build — no .NET Runtime required. |
+| **`KikiShell-win-x64.zip`** | Portable self-contained build. Unzip to a permanent writable folder (e.g. `C:\KikiShell` or `%LOCALAPPDATA%\KikiShell`) and run `KikiShell.App.exe` (or `KikiShell.App.exe --tray` to start minimized to the system tray). |
+
+> Binaries are not EV code-signed yet, so Windows SmartScreen may show a warning on first launch — click **More info → Run anyway**.
 
 ## Data
 
