@@ -248,8 +248,12 @@ internal sealed class MediaService : IDisposable
     {
         var session = _session;
         if (session is null) return null;
-        var controls = session.GetPlaybackInfo().Controls;
-        return controls.IsPlayEnabled || controls.IsPauseEnabled || controls.IsNextEnabled || controls.IsPreviousEnabled ? session : null;
+        try
+        {
+            var controls = session.GetPlaybackInfo().Controls;
+            return controls.IsPlayEnabled || controls.IsPauseEnabled || controls.IsNextEnabled || controls.IsPreviousEnabled ? session : null;
+        }
+        catch { return null; } // сессия могла отвалиться между событием и вызовом
     }
 
     public async Task TogglePlayPauseAsync()

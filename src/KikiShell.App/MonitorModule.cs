@@ -15,7 +15,6 @@ public partial class MainWindow
     private static readonly HttpClient MonitorHttp = new() { Timeout = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _monitorTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private CancellationTokenSource? _monitorPolling;
-    private TextBlock? _monitorText;
     private string _monitorSummary = "Ожидание данных…";
     private (string Metric, string Label, int Band)? _monitorIconKey;
     private bool _monitorReady, _monitorRuntime;
@@ -23,18 +22,26 @@ public partial class MainWindow
     private string _monitorPositionDraft = "AfterNetwork";
     // Статы в таскбаре через CmdStats: кэш последних значений и факт включения.
     private double? _statsCpu, _statsGpu, _statsRam, _statsVram, _statsDown, _statsUp;
-    private bool _statsInjected;
+    private volatile bool _statsInjected;
     // Отдельный от _injected флаг: сервис уже загружен для статистики (не трогает состояние панели задач).
-    private bool _statsHostInjected;
+    private volatile bool _statsHostInjected;
 
     private void InitMonitor(bool runtime)
     {
         _monitorRuntime = runtime;
         (_saved.MonitorMetric switch { "CPU" => MonitorCpuChoice, "GPU" => MonitorGpuChoice, _ => MonitorRamChoice }).IsChecked = true;
-        MonitorIconChoice.IsChecked = _saved.MonitorIconEnabled;
-        MonitorWidgetChoice.IsChecked = _saved.MonitorWallpaperWidget;
-        MonitorCardBlurChoice.IsChecked = _saved.MonitorCardBlur;
+        MonitorIconSwitch.IsChecked = _saved.MonitorIconEnabled;
+        MonitorWidgetSwitch.IsChecked = _saved.MonitorWallpaperWidget;
+        MonitorCardBlurSwitch.IsChecked = _saved.MonitorCardBlur;
+        MonitorCardBlurRadiusChoice.Value = _saved.MonitorCardBlurRadius;
         _monitorPositionDraft = _saved.MonitorTrayPosition;
+        (_saved.MonitorTrayPosition switch
+        {
+            "BeforeLanguage" => MonitorPosBeforeLanguage,
+            "BeforeClock" => MonitorPosBeforeClock,
+            "End" => MonitorPosEnd,
+            _ => MonitorPosAfterNetwork,
+        }).IsChecked = true;
         MonitorOpacityChoice.Value = _saved.MonitorOpacity;
         DockChoice.IsChecked = _saved.DockAnimation;
         DockMaxScaleChoice.Value = _saved.DockMaxScale / 100.0;
@@ -42,19 +49,63 @@ public partial class MainWindow
         _monitorTimer.Tick += (_, _) => { if (_monitorPolling is null) _ = PollMonitorAsync(); };
         _monitorReady = true;
         UpdateMonitorPositionPreview();
+        UpdateMonitorPreview();
         RefreshMonitorSettings();
     }
 
-    private void MonitorVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => RefreshMonitorDemand();
+    private void MonitorVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        RefreshMonitorDemand();
+        // debug: сам рендер превью в PNG (экранный захват окна даёт чёрный кадр)
+        if (MonitorPage.IsVisible && Environment.GetEnvironmentVariable("KIKISHELL_DEBUG") == "1")
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+                timer.Tick += (_, _) => { timer.Stop(); DumpMonitorPreview(); };
+                timer.Start();
+            }));
+    }
+
+    private void DumpMonitorPreview()
+    {
+        try
+        {
+            DumpVisual(MonitorPreviewStage, @"C:\KikiShell\build_out\mon-preview.png");
+            DumpVisual(this, @"C:\KikiShell\build_out\mon-preview-window.png");
+        }
+        catch (Exception ex)
+        {
+            System.IO.File.WriteAllText(@"C:\KikiShell\build_out\mon-dump-error.txt",
+                ex.ToString());
+        }
+    }
+
+    internal static void DumpVisual(System.Windows.Media.Visual visual, string path)
+    {
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(visual);
+        double width = 0, height = 0;
+        if (visual is FrameworkElement fe) { width = fe.ActualWidth; height = fe.ActualHeight; }
+        else if (visual is System.Windows.Window w) { width = w.ActualWidth; height = w.ActualHeight; }
+        if (width < 1 || height < 1) return;
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)Math.Ceiling(width * dpi.DpiScaleX), (int)Math.Ceiling(height * dpi.DpiScaleY),
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        using var stream = System.IO.File.Create(path);
+        encoder.Save(stream);
+    }
 
     // Черновик настроек из контролов: коммитится только кнопкой «Применить».
     private EditorSettings MonitorDraft => _saved with
     {
         MonitorMetric = MonitorCpuChoice.IsChecked == true ? "CPU" : MonitorGpuChoice.IsChecked == true ? "GPU" : "RAM",
-        MonitorIconEnabled = MonitorIconChoice.IsChecked == true,
-        MonitorWallpaperWidget = MonitorWidgetChoice.IsChecked == true,
+        MonitorIconEnabled = MonitorIconSwitch.IsChecked == true,
+        MonitorWallpaperWidget = MonitorWidgetSwitch.IsChecked == true,
         MonitorOpacity = MonitorOpacityChoice.Value,
-        MonitorCardBlur = MonitorCardBlurChoice.IsChecked == true,
+        MonitorCardBlur = MonitorCardBlurSwitch.IsChecked == true,
+        MonitorCardBlurRadius = (int)MonitorCardBlurRadiusChoice.Value,
         MonitorTrayPosition = _monitorPositionDraft,
     };
 
@@ -95,37 +146,122 @@ public partial class MainWindow
     private void MonitorDraftChanged(object sender, RoutedEventArgs e)
     {
         if (!_monitorReady || !_loadedSavedProfile) return;
-        MonitorSettingsStatus.Text = MonitorDraft == _saved
+        // превью живёт на черновике: тинт/показатель видны до «Применить»
+        var draft = MonitorDraft;
+        var selected = draft.MonitorMetric switch { "CPU" => _statsCpu, "GPU" => _statsGpu, _ => _statsRam };
+        var pct = Math.Clamp(selected ?? 0, 0, 100) / 100.0;
+        UpdateMonitorPreviewVisual(draft, pct);
+        MonitorSettingsStatus.Text = draft == _saved
             ? string.Empty
             : "Есть несохранённые изменения — нажмите «Применить».";
     }
 
-    private void MonitorPositionSlot_Click(object sender, RoutedEventArgs e)
+    private void MonitorPositionChanged(object sender, RoutedEventArgs e)
     {
-        if (sender is not System.Windows.Controls.Button b || b.Tag is not string pos) return;
-        if (!_monitorReady || !_loadedSavedProfile) return;
+        if (sender is not System.Windows.Controls.RadioButton b || b.Tag is not string pos) return;
         _monitorPositionDraft = pos;
         UpdateMonitorPositionPreview();
+        if (!_monitorReady || !_loadedSavedProfile) return;
         MonitorDraftChanged(null, new RoutedEventArgs());
     }
 
+    // Слот = точка кольца в трее: обои и бар плавно сдвигаются, кольцо с карточкой стоят по центру.
     private void UpdateMonitorPositionPreview()
     {
-        (string slot, string ring)[] items =
+        if (!_monitorReady || MonitorStageRoot.ActualWidth <= 0) return;
+        var slot = _monitorPositionDraft switch { "BeforeLanguage" => 1, "BeforeClock" => 3, "End" => 4, _ => 2 };
+        Grid.SetColumn(MonitorTrayGap, slot);
+        Grid.SetColumn(MonitorTrayLanguage, slot == 1 ? 2 : 1);
+        Grid.SetColumn(MonitorQuickSettings, slot <= 2 ? 3 : 2);
+        Grid.SetColumn(MonitorTrayClock, slot == 4 ? 3 : 4);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            ("MonitorSlotBeforeLanguage", "MonitorRingBeforeLanguage"),
-            ("MonitorSlotAfterNetwork", "MonitorRingAfterNetwork"),
-            ("MonitorSlotBeforeClock", "MonitorRingBeforeClock"),
-            ("MonitorSlotEnd", "MonitorRingEnd"),
-        };
-        foreach (var (slotName, ringName) in items)
+            var gap = MonitorTrayGap.TranslatePoint(new System.Windows.Point(MonitorTrayGap.ActualWidth / 2, 0), MonitorStageRoot);
+            PanPreviewTo(MonitorStageRoot.ActualWidth / 2 - gap.X + MonitorBarPan.X);
+        }));
+    }
+
+    private void PanPreviewTo(double bar)
+    {
+        var wall = bar * 2;
+        if (!SystemParameters.ClientAreaAnimation)
         {
-            if (FindName(slotName) is not System.Windows.Controls.Button button) continue;
-            var selected = button.Tag as string == _monitorPositionDraft;
-            button.BorderBrush = selected ? (Media.Brush)FindResource("Accent") : (Media.Brush)FindResource("Divider");
-            if (FindName(ringName) is System.Windows.Shapes.Ellipse ring)
-                ring.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            MonitorBarPan.BeginAnimation(Media.TranslateTransform.XProperty, null);
+            MonitorWallPan.BeginAnimation(Media.TranslateTransform.XProperty, null);
+            MonitorBarPan.X = bar;
+            MonitorWallPan.X = wall;
+            return;
         }
+        var anim = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            To = bar,
+            Duration = TimeSpan.FromMilliseconds(360),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
+        };
+        var animWall = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            To = wall,
+            Duration = TimeSpan.FromMilliseconds(460),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut },
+        };
+        MonitorBarPan.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, anim);
+        MonitorWallPan.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, animWall);
+    }
+
+    private void MonitorLayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (MonitorControls is null || !e.WidthChanged) return;
+        bool stacked = e.NewSize.Width < 790;
+        MonitorLayout.ColumnDefinitions[0].Width = stacked ? new GridLength(1, GridUnitType.Star) : new GridLength(430);
+        MonitorLayout.ColumnDefinitions[1].Width = new GridLength(stacked ? 0 : 20);
+        MonitorLayout.ColumnDefinitions[2].Width = new GridLength(stacked ? 0 : 1, GridUnitType.Star);
+        Grid.SetColumn(MonitorControls, stacked ? 0 : 2);
+        Grid.SetRow(MonitorControls, stacked ? 1 : 0);
+        MonitorControls.Margin = new Thickness(0, stacked ? 12 : 0, 0, 0);
+        MonitorPreviewStage.MaxWidth = stacked ? 430 : double.PositiveInfinity;
+    }
+
+    private void MonitorStageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateMonitorPositionPreview();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateMonitorBackdropCrops));
+    }
+
+    private void UpdateMonitorBackdropCrops()
+    {
+        if (MonitorWallpaperScene is null || !MonitorWallpaperScene.IsLoaded) return;
+        foreach (var layer in new[] { MonitorPreviewBlurStrip, MonitorPreviewCardBackdrop })
+        {
+            if (layer.ActualWidth <= 0 || layer.ActualHeight <= 0 || layer.Background is not Media.VisualBrush brush) continue;
+            var crop = layer.TransformToVisual(MonitorWallpaperScene).TransformBounds(new Rect(layer.RenderSize));
+            if (brush.Viewbox != crop) brush.Viewbox = crop;
+        }
+    }
+
+    // Визуал превью: дуги родной геометрии натива (зазор 40° внизу), blur и тинт карточки — по черновику.
+    private void UpdateMonitorPreviewVisual(EditorSettings draft, double pct)
+    {
+        if (MonitorPreviewCard is null || !_monitorReady) return;
+        ApplyMonitorPreviewPalette();
+        pct = (int)Math.Clamp(pct * 100 + 1e-9, 0, 100) / 100.0;
+        SetRing(MonitorPreviewCardArc, MonitorPreviewCardValue, pct, radius: 35.8, center: 40.0);
+        SetRing(MonitorPreviewTrayArc, MonitorPreviewTrayValue, pct, radius: 15.4, center: 18.0);
+        MonitorPreviewCardCaption.Text = draft.MonitorMetric switch { "CPU" => "Процессор", "GPU" => "Графика", _ => "Память" };
+        var blur = draft.MonitorCardBlur ? Math.Max(0, draft.MonitorCardBlurRadius) : 0;
+        MonitorPreviewCardBackdrop.Effect = blur > 0 ? new Media.Effects.BlurEffect { Radius = blur } : null;
+        MonitorPreviewCardBackdrop.Opacity = blur > 0 ? 1 : 0;
+        MonitorPreviewCardShade.Opacity = blur > 0 ? 1 : 0;
+        MonitorPreviewCard.BorderBrush = blur > 0
+            ? new Media.SolidColorBrush(_windowsLight ? Media.Color.FromArgb(0x30, 0, 0, 0) : Media.Color.FromArgb(0x36, 255, 255, 255))
+            : (Media.Brush)MonitorStageRoot.Resources["MonitorOutline"];
+        var opacity = Math.Clamp(draft.MonitorOpacity, 0, 1);
+        var alpha = (byte)Math.Round(255 * Math.Min(Math.Round(opacity * 100), 95) / 100);
+        MonitorPreviewCardTint.Background = new Media.SolidColorBrush(_windowsLight ? Media.Color.FromArgb(alpha, 255, 255, 255) : Media.Color.FromArgb(alpha, 0x2B, 0x2B, 0x2B));
+        var pctValue = (int)Math.Clamp(pct * 100 + 1e-9, 0, 100);
+        var arcColor = LoadColor(pctValue, _windowsLight);
+        MonitorPreviewCardArc.Stroke = new Media.SolidColorBrush(arcColor);
+        MonitorPreviewTrayArc.Stroke = new Media.SolidColorBrush(LoadColor(pctValue, false));
+        UpdateMonitorBackdropCrops();
     }
 
     private void ApplyMonitorSettings(object sender, RoutedEventArgs e)
@@ -153,7 +289,7 @@ public partial class MainWindow
         var metric = _saved.MonitorMetric switch { "CPU" => 1, "GPU" => 2, _ => 0 };
         KikiTb.WriteStats((int)(_statsCpu ?? -1), (int)(_statsRam ?? -1), (int)(_statsGpu ?? -1),
             (int)(_statsVram ?? -1), (int)(_statsDown ?? -1), (int)(_statsUp ?? -1),
-            metric, _saved.MonitorCardBlur ? 1 : 0, (int)Math.Round(_saved.MonitorOpacity * 100), _saved.MonitorTrayPositionIndex,
+            metric, _saved.MonitorCardBlur ? _saved.MonitorCardBlurRadius * 10 : 0, (int)Math.Round(_saved.MonitorOpacity * 100), _saved.MonitorTrayPositionIndex,
             _saved.DockAnimation ? 1 : 0, _saved.DockAnimationType, _saved.DockMaxScale, _saved.DockEffectRadius,
             _saved.DockSpacing, _saved.DockBounceDelay, _saved.DockFocusDuration,
             _saved.DockDisableVerticalBounce ? 1 : 0, _saved.DockDisableBounce ? 1 : 0, _saved.DockLerpSpeed,
@@ -235,28 +371,104 @@ public partial class MainWindow
     private void ShowMonitorData((double? Cpu, double? Gpu, double? Ram, string Status) data)
     {
         static string Percent(double? value) => value is { } number ? $"{number:0}%" : "—";
-        var battery = Forms.SystemInformation.PowerStatus;
-        var charge = (battery.BatteryChargeStatus & Forms.BatteryChargeStatus.NoSystemBattery) != 0 ||
-            battery.BatteryChargeStatus == Forms.BatteryChargeStatus.Unknown || battery.BatteryLifePercent is < 0 or > 1
-            ? "—" : Percent(battery.BatteryLifePercent * 100);
         var text = $"CPU  {Percent(data.Cpu)}   GPU  {Percent(data.Gpu)}   RAM  {Percent(data.Ram)}";
-        _monitorSummary = $"{text}\nБатарея  {charge}\n{data.Status}";
-        MonitorCpuValue.Text = Percent(data.Cpu);
-        MonitorGpuValue.Text = Percent(data.Gpu);
-        MonitorRamValue.Text = Percent(data.Ram);
-        MonitorBatteryValue.Text = charge;
-        MonitorSourceStatus.Text = data.Status;
         MonitorWallpaperReadout.Text = $"{text}\n{data.Status}";
-        if (_monitorText is not null) _monitorText.Text = _monitorSummary;
+        MonitorGpuValue.Text = Percent(data.Gpu);
+        MonitorCpuValue.Text = Percent(data.Cpu);
+        MonitorCpuValue.Foreground = new Media.SolidColorBrush(LoadColor(data.Cpu is { } cpu ? (int)cpu : -1, _windowsLight));
+        MonitorGpuValue.Foreground = new Media.SolidColorBrush(LoadColor(data.Gpu is { } gpu ? (int)gpu : -1, _windowsLight));
+        MonitorVramValue.Foreground = new Media.SolidColorBrush(LoadColor(_statsVram is { } vramColor ? (int)vramColor : -1, _windowsLight));
+        MonitorSourceStatus.Text = data.Status;
+        // карточка превью: VRAM и сеть — те же живые значения, что уходят в таскбар
+        MonitorVramValue.Text = _statsVram is { } vram ? Percent(vram) : "—";
+        MonitorDownValue.Text = _statsDown is { } down ? $"{FormatRate(down)}" : "—";
+        MonitorUpValue.Text = _statsUp is { } up ? $"{FormatRate(up)}" : "—";
         _statsCpu = data.Cpu; _statsGpu = data.Gpu; _statsRam = data.Ram;
         WriteStats();
         PushStatsToTaskbar();
         var selected = _saved.MonitorMetric switch { "CPU" => data.Cpu, "GPU" => data.Gpu, _ => data.Ram };
         UpdateMonitorIcon(selected, Percent(selected));
+        UpdateMonitorPreview();
+    }
+
+    // Скорость сети в единицах нативной карточки: КБ/с до 1 МБ/с, выше — МБ/с с запятой.
+    private static string FormatRate(double kbps) => kbps >= 1000
+        ? $"{(kbps / 1000).ToString("F1", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))} МБ/с"
+        : $"{kbps:0} КБ/с";
+
+    // Живое превью: дуги колец = выбранный показатель, тинт карточки = слайдер прозрачности.
+    private void UpdateMonitorPreview()
+    {
+        if (MonitorPreviewCard is null || !_monitorReady) return;
+        var draft = MonitorDraft;
+        var selected = draft.MonitorMetric switch { "CPU" => _statsCpu, "GPU" => _statsGpu, _ => _statsRam };
+        var pct = Math.Clamp(selected ?? 0, 0, 100) / 100.0;
+        UpdateMonitorPreviewVisual(draft, pct);
+    }
+
+    private bool? _monitorPreviewLight;
+
+    private void ApplyMonitorPreviewPalette()
+    {
+        var light = _windowsLight;
+        if (_monitorPreviewLight == light) return;
+        _monitorPreviewLight = light;
+        Set("MonitorInk", light ? "#000000" : "#FFFFFF");
+        Set("MonitorMuted", light ? "#9E1F1F1F" : "#9EFFFFFF");
+        Set("MonitorOutline", light ? "#14000000" : "#1FFFFFFF");
+        Set("MonitorRule", light ? "#20000000" : "#14FFFFFF");
+        Set("MonitorCardTrack", light ? "#1F000000" : "#29FFFFFF");
+        Set("MonitorTrayTrack", light ? "#47000000" : "#38FFFFFF");
+
+        void Set(string key, string color) => MonitorStageRoot.Resources[key] =
+            new Media.SolidColorBrush((Media.Color)Media.ColorConverter.ConvertFromString(color));
+    }
+
+    private static Media.Color LoadColor(int value, bool light)
+    {
+        bool red = value >= 85;
+        bool yellow = value >= 65 && !red;
+        if (light)
+            return red ? Media.Color.FromRgb(185, 28, 28) : yellow ? Media.Color.FromRgb(161, 98, 7) : Media.Color.FromRgb(21, 128, 61);
+        return red ? Media.Color.FromRgb(248, 113, 113) : yellow ? Media.Color.FromRgb(250, 204, 21) : Media.Color.FromRgb(74, 222, 128);
+    }
+
+    // Дуга кольца: явная геометрия (как GDI-натив: старт 110°, по часовой, зазор 40° внизу) — без dash-эвристики.
+    private static System.Windows.Point CirclePoint(double cx, double cy, double r, double deg)
+    {
+        var rad = deg * Math.PI / 180.0;
+        return new System.Windows.Point(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad));
+    }
+
+    private static string ArcGeometry(double cx, double cy, double r, double sweepDeg)
+    {
+        const double StartDeg = 110.0;   // нижний-левый край зазора (как TrackStart в нативе)
+        const double FullSweep = 320.0;  // 360 - зазор 40°
+        var sweep = Math.Clamp(sweepDeg, 0.1, FullSweep);
+        var a = CirclePoint(cx, cy, r, StartDeg);
+        var b = CirclePoint(cx, cy, r, StartDeg + sweep);
+        var large = sweep > 180 ? 1 : 0;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"M {a.X:F2} {a.Y:F2} A {r:F2} {r:F2} 0 {large} 1 {b.X:F2} {b.Y:F2}");
+    }
+
+    private static void SetRing(System.Windows.Shapes.Path arc, System.Windows.Controls.TextBlock value, double pct, double radius, double center)
+    {
+        var fraction = Math.Clamp(pct, 0, 1);
+        if (fraction <= 0)
+        {
+            arc.Data = null;
+            value.Text = "0";
+            return;
+        }
+        var cx = center;
+        var cy = center;
+        arc.Data = System.Windows.Media.Geometry.Parse(ArcGeometry(cx, cy, radius, fraction * 320.0));
+        value.Text = $"{Math.Round(fraction * 100):0}";
     }
 
     // Показ значка-тумблера теперь управляет статами прямо в XAML панели задач.
-    private DateTime _statsRetryAfter = DateTime.MinValue;
+    private long _statsRetryAfterTicks; // Interlocked: пишется из Task.Run, читается с UI
     private int _statsPushBusy;
 
     private void PushStatsToTaskbar()
@@ -268,7 +480,14 @@ public partial class MainWindow
         if (!_monitorRuntime) return;
         if (_saved.MonitorIconEnabled)
         {
-            if (DateTime.UtcNow < _statsRetryAfter) return;
+            if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _statsRetryAfterTicks)) return;
+            // K-09: explorer мог перезапуститься — командный канал умер, флаги врут.
+            if (_statsInjected && !KikiTb.CommandChannelAlive())
+            {
+                _statsInjected = false;
+                _statsHostInjected = false;
+            }
+            if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _statsRetryAfterTicks)) return;
             if (Interlocked.Exchange(ref _statsPushBusy, 1) != 0) return;
             _ = Task.Run(async () =>
             {
@@ -279,15 +498,21 @@ public partial class MainWindow
                     {
                         var dll = KikiTb.FindFile("KikiTbSvc.dll");
                         var injector = KikiTb.FindFile("KikiTbInject.exe");
-                        if (dll is null || injector is null) { _statsRetryAfter = DateTime.UtcNow.AddMinutes(1); return; }
+                        if (dll is null || injector is null) { Interlocked.Exchange(ref _statsRetryAfterTicks, DateTime.UtcNow.AddMinutes(1).Ticks); return; }
                         var ok = await Task.Run(() => KikiTb.Inject(injector, dll));
-                        if (!ok) { _statsRetryAfter = DateTime.UtcNow.AddMinutes(1); return; }
+                        if (!ok) { Interlocked.Exchange(ref _statsRetryAfterTicks, DateTime.UtcNow.AddMinutes(1).Ticks); return; }
                         _statsHostInjected = true;
                         await Task.Delay(400);
                     }
                     var applied = await Task.Run(() => KikiTb.SendStats(true, (int)(_statsCpu ?? 0), (int)(_statsRam ?? 0), (int)(_statsGpu ?? 0)));
-                    if (!applied.ok && applied.result != unchecked((int)0x80070015)) {
-                        _statsRetryAfter = DateTime.UtcNow.AddMinutes(1);
+                    if (!applied.ok) {
+                        // K-09: канал умер между проверкой и командой — сброс на переинъекцию.
+                        if (applied.result == unchecked((int)0x80070002)) _statsHostInjected = false;
+                        // Молчаливый провал выглядел как «кнопка ничего не делает»: показывать причину.
+                        MonitorSettingsStatus.Text = applied.result == unchecked((int)0x80070015)
+                            ? "KikiMon: рамка трея в explorer ещё не готова, повторяю…"
+                            : $"KikiMon: панель не приняла кольцо (0x{applied.result:X8}), повторяю…";
+                        Interlocked.Exchange(ref _statsRetryAfterTicks, DateTime.UtcNow.AddSeconds(5).Ticks);
                         return;
                     }
                     _statsInjected = true;
@@ -349,7 +574,7 @@ public partial class MainWindow
             preview.StreamSource = pixels;
             preview.EndInit();
             preview.Freeze();
-            MonitorIconPreview.Source = preview;
+            if (FindName("MonitorIconPreview") is System.Windows.Controls.Image iconPreview) iconPreview.Source = preview;
         }
         _monitorIconKey = key;
     }

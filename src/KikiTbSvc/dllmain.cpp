@@ -16,17 +16,10 @@ extern "C" BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(module);
         wchar_t exe[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        // Логируем всегда.
-        HANDLE log = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (log != INVALID_HANDLE_VALUE) {
-            char buf[512];
-            WideCharToMultiByte(CP_UTF8, 0, exe, -1, buf, 512, nullptr, nullptr);
-            char out[768];
-            sprintf_s(out, "DllMain attach: exe=%s\\r\\n", buf);
-            DWORD w = 0; WriteFile(log, out, (DWORD)strlen(out), &w, nullptr);
-            CloseHandle(log);
-        }
+        // Под loader lock файловый I/O запрещён (риск дедлока) — логируем в дебаг-канал.
+        wchar_t attachMsg[MAX_PATH + 32];
+        swprintf_s(attachMsg, L"DllMain attach: exe=%s\n", exe);
+        OutputDebugStringW(attachMsg);
         // Payload-guard как в TTB: инжектор кладёт payload в explorer.
         void* payload = DetourFindPayloadEx(KikiTb::PayloadId, nullptr);
         // Fallback: имя процесса без учёта регистра.
@@ -35,22 +28,10 @@ extern "C" BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID) {
         bool isExplorer = (lower.find(L"explorer.exe") != std::wstring::npos) || (payload != nullptr);
 
         if (!isExplorer) {
-            HANDLE log2 = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA,
-                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (log2 != INVALID_HANDLE_VALUE) {
-                const char* m = "Not explorer, skipping\\r\\n";
-                DWORD w = 0; WriteFile(log2, m, (DWORD)strlen(m), &w, nullptr);
-                CloseHandle(log2);
-            }
+            OutputDebugStringW(L"Not explorer, skipping\n");
             return TRUE;
         }
-        HANDLE log3 = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (log3 != INVALID_HANDLE_VALUE) {
-            const char* m = "Payload found, starting install\\r\\n";
-            DWORD w = 0; WriteFile(log3, m, (DWORD)strlen(m), &w, nullptr);
-            CloseHandle(log3);
-        }
+        OutputDebugStringW(L"Payload found, starting install\n");
         // Beam шаг 1: закрепить DLL до запуска долгоживущих workers.
         HMODULE pinned{};
         GetModuleHandleExW(
@@ -73,13 +54,7 @@ extern "C" BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID) {
     } else if (reason == DLL_PROCESS_DETACH) {
         // Signal + detach без join: join под loader lock = зависание панели.
         KikiTb::AppearanceService::Instance().ShutdownNoJoin();
-        HANDLE log = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (log != INVALID_HANDLE_VALUE) {
-            const char* m = "DllMain detach\\r\\n";
-            DWORD w = 0; WriteFile(log, m, (DWORD)strlen(m), &w, nullptr);
-            CloseHandle(log);
-        }
+        OutputDebugStringW(L"DllMain detach\n");
     }
     return TRUE;
 }

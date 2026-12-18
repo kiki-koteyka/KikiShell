@@ -40,9 +40,9 @@ internal sealed class FlyoutMotion(Window window, TranslateTransform slide, Fram
         slide.BeginAnimation(TranslateTransform.YProperty, null);
         card.Opacity = hiding ? 0 : 1;
         slide.Y = hiding ? 10 : 0;
-        if (SystemParameters.HighContrast)
+        if (SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation)
         {
-            if (hiding) window.Hide();
+            if (hiding) FinishHide();
             return;
         }
 
@@ -55,12 +55,44 @@ internal sealed class FlyoutMotion(Window window, TranslateTransform slide, Fram
         fade.Completed += (_, _) =>
         {
             if (hiding && generation == _generation)
-            {
-                window.Hide();
-                card.Opacity = 1; // база для следующего показа
-            }
+                FinishHide();
         };
         slide.BeginAnimation(TranslateTransform.YProperty, Animate(y, slide.Y));
         card.BeginAnimation(UIElement.OpacityProperty, fade);
+
+        if (hiding)
+        {
+            // Страховка: анимация может не завершиться (clock снят, окно занято) —
+            // тогда HWND останется висеть с невидимой карточкой («прозрачная штука»).
+            var dispatcher = window.Dispatcher;
+            dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => { if (hiding && generation == _generation && window.IsVisible) FinishHide(); }));
+            _hideDeadline ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            var deadline = _hideDeadline;
+            deadline.Stop();
+            deadline.Tick += HideDeadlineTick;
+            deadline.Start();
+        }
+        else
+        {
+            _hideDeadline?.Stop();
+        }
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _hideDeadline;
+
+    private void HideDeadlineTick(object? sender, EventArgs e)
+    {
+        _hideDeadline?.Stop();
+        FinishHide();
+    }
+
+    // Идемпотентное завершение скрытия: скрывает HWND и восстанавливает базу для следующего показа.
+    private void FinishHide()
+    {
+        _hideDeadline?.Stop();
+        card.Opacity = 1;
+        if (window.IsVisible) window.Hide();
+        if (_hiding) _hiding = false;
     }
 }

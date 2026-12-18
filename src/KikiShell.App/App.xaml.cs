@@ -43,21 +43,8 @@ public partial class App : System.Windows.Application
         try { light = ProfileStore.Local().Load().Theme == EditorTheme.Light; }
         catch { /* Graphite */ }
         var splash = new SplashWindow(light);
-        splash.Show();
+        bool fadeOk = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
         var shown = false;
-        void ShowMain()
-        {
-            if (shown) return;
-            shown = true;
-            // интерфейс плавно проявляется под разрастающейся заставкой:
-            // From=0 To=1, база остаётся 1 — после анимации окно не «проваливается» в 0
-            var fade = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260))
-            { FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop };
-            window.Show();
-            window.BeginAnimation(Window.OpacityProperty, fade);
-        }
-        splash.Show();
-                bool fadeOk = SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
         void PresentMain(Window? cover)
         {
@@ -85,7 +72,6 @@ public partial class App : System.Windows.Application
         splash.HandoffRequested += (_, _) => Dispatcher.Invoke(() => PresentMain(splash));
         splash.Closed += (_, _) => PresentMain(null);
         splash.Show();
-        splash.Closed += (_, _) => ShowMain();
     }
 
     protected override void OnExit(ExitEventArgs e)

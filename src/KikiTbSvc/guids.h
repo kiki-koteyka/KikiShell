@@ -37,6 +37,7 @@ namespace KikiTb {
         uint32_t clientPid;
         int32_t result;     // HRESULT
         int32_t blurRadiusX10;  // blur radius * 10 (e.g., 9.0 -> 90)
+        uint32_t requestId; // echo: клиент принимает Done только при совпадении (K-01)
     };
 #pragma pack(pop)
 }

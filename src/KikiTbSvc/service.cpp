@@ -1,4 +1,5 @@
 ﻿#include "service.hpp"
+#include "dock.hpp"
 #include "guids.h"
 #include "XamlBlurBrush.h"
 #include "fromhandle.hpp"
@@ -337,7 +338,9 @@ namespace {
             }
             if (child == skip) continue;
             ++ringFree;
-            auto const name = std::wstring_view(winrt::get_class_name(child));
+            // hstring-владелец: view на буфер временного объекта переживал бы его смерть (UB).
+            winrt::hstring const nameOwned = winrt::get_class_name(child);
+            std::wstring_view const name(nameOwned);
             if (firstOmni < 0 && name.find(L"OmniButton") != std::wstring_view::npos) {
                 firstOmni = ringFree;
                 LogSubtree(child, 1, ringFree);
@@ -805,22 +808,24 @@ namespace {
             if (!state->cardBuilt) BuildStatsCard(state);
             KikiTb::StatsLog("card show: built=%d", state->card ? 1 : 0);
             if (!state->card) return;
-            double const opacity = std::clamp(state->last.opacity, 40, 95) / 100.0;
+            double const opacity = std::clamp(state->last.opacity, 0, 95) / 100.0;
             bool const blur = state->last.blur != 0;
             KikiTb::StatsLog("card show: material");
             state->popup.Child(state->card);
-            // Размытие то же, что у панели (радиус 9): кисть с backdrop-семантикой,
-            // она держит скругления Border и не заливает окно попапа.
+            // Размытие с настраиваемым радиусом (MMF blur = px*10): кисть с backdrop-семантикой,
+            // она держит скругления Border и не заливает окно попапа. Тинт alpha = opacity (0 = без тинта).
             if (blur) {
                 try {
                     auto compositor = winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(state->box).Compositor();
-                    if (!state->cardBlurBrush || std::fabs(state->cardBlurOpacity - opacity) > 0.001) {
+                    if (!state->cardBlurBrush || std::fabs(state->cardBlurOpacity - opacity) > 0.001 || state->cardBlurRadius != state->last.blur) {
                         using namespace winrt::Windows::Foundation::Numerics;
                         float4 tint = state->light
                             ? float4{ 1.0f, 1.0f, 1.0f, static_cast<float>(opacity) }
                             : float4{ 43.0f / 255.0f, 43.0f / 255.0f, 43.0f / 255.0f, static_cast<float>(opacity) };
-                        state->cardBlurBrush = winrt::make<XamlBlurBrush>(compositor, 3.0f, tint);
+                        float const radius = std::clamp(state->last.blur, 0, 400) / 10.0f;
+                        state->cardBlurBrush = winrt::make<XamlBlurBrush>(compositor, radius, tint);
                         state->cardBlurOpacity = opacity;
+                        state->cardBlurRadius = state->last.blur;
                     }
                     state->card.Background(state->cardBlurBrush);
                 } catch (...) { KikiTb::StatsException("card blur brush"); }
@@ -1268,7 +1273,28 @@ namespace KikiTb {
         return touched;
     }
 
+    // Restore = полная выгрузка всего нарисованного на панели:
+    // фон/рамка + dock-анимация + кольцо статистики (резидентный UI).
     void AppearanceService::RestoreAll() {
+        DockShutdownAll();
+        // Рамка трея живёт, пока жив explorer, а событие её повторного Add не приходит:
+        // сняв регистрацию, кольцо уже не вернуть без перезапуска explorer. Убираем только
+        // нарисованное кольцо, саму рамку оставляем зарегистрированной.
+        {
+            std::shared_ptr<StatsVisualState> stats;
+            {
+                std::lock_guard lock(m_mutex);
+                stats = m_trayStats;
+            }
+            if (stats && stats->dispatcher) {
+                try {
+                    auto cleanup = [stats] { try { ClearStatsVisual(stats); } catch (...) {} };
+                    if (stats->dispatcher.HasThreadAccess()) cleanup();
+                    else stats->dispatcher.TryRunAsync(CoreDispatcherPriority::Normal, cleanup).get();
+                } catch (...) { KikiTb::StatsException("RestoreAll stats cleanup"); }
+            }
+        }
+        StopStatsThread();
         // Кольцо статов — резидентный UI: не зависит от жизни клиента.
         std::vector<std::shared_ptr<TaskbarState>> states;
         {
@@ -1339,6 +1365,56 @@ namespace KikiTb {
             }
         }
         return nullptr;
+    }
+
+    // Трей пересоздаёт SystemTrayFrame сразу после инъекции; событие Add новой рамки
+    // может не дойти, и кольцо навсегда остаётся без контейнера. Ищем рамку вниз от
+    // уже зарегистрированной панели по требованию (первая команда кольца).
+    void AppearanceService::RecoverTrayStats() {
+        std::shared_ptr<TaskbarState> anchor;
+        {
+            std::lock_guard lock(m_mutex);
+            if (m_trayStats) return;
+            for (auto& [handle, entry] : m_taskbars) {
+                if (entry.background && entry.background->background && entry.background->dispatcher) {
+                    anchor = entry.background;
+                    break;
+                }
+            }
+        }
+        if (!anchor) return;
+        auto work = [anchor] {
+            try {
+                std::function<DependencyObject(DependencyObject const&, int)> byClass =
+                    [&](DependencyObject const& node, int depth) -> DependencyObject {
+                    if (!node || depth > 24) return nullptr;
+                    if (winrt::get_class_name(node) == L"SystemTray.SystemTrayFrame") return node;
+                    int const count = Media::VisualTreeHelper::GetChildrenCount(node);
+                    for (int32_t i = 0; i < count; ++i) {
+                        auto found = byClass(Media::VisualTreeHelper::GetChild(node, i), depth + 1);
+                        if (found) return found;
+                    }
+                    return nullptr;
+                };
+                DependencyObject node = anchor->background;
+                for (int i = 0; node && i < 64; ++i) {
+                    auto cls = winrt::get_class_name(node);
+                    if (cls == L"SystemTray.SystemTrayFrame" || cls == L"Taskbar.TaskbarFrame") break;
+                    node = Media::VisualTreeHelper::GetParent(node);
+                }
+                auto frame = node ? byClass(node, 0).try_as<FrameworkElement>() : nullptr;
+                if (frame) {
+                    AppearanceService::Instance().RegisterStatsContainer(frame);
+                    KikiTb::StatsLog("tray stats frame recovered from taskbar tree");
+                } else {
+                    KikiTb::StatsLog("tray stats frame not found in taskbar tree");
+                }
+            } catch (...) { KikiTb::StatsException("RecoverTrayStats"); }
+        };
+        try {
+            if (anchor->dispatcher.HasThreadAccess()) work();
+            else anchor->dispatcher.TryRunAsync(CoreDispatcherPriority::Normal, work).get();
+        } catch (...) { KikiTb::StatsException("RecoverTrayStats dispatch"); }
     }
 
     int AppearanceService::ApplyStats(int on, KikiTb::StatsSample const& sample) {
@@ -1417,7 +1493,11 @@ namespace KikiTb {
 
                 KikiTb::StatsSample s;
                 uint32_t const magic = static_cast<uint32_t>(sample[0]);
-                if (magic == 0x4B544233u) {           // 'KTB3': полный снимок
+                if (magic == 0x4B544234u) {           // 'KTB4': полный снимок + dock-поля [12..23]
+                    s.cpu = sample[1]; s.ram = sample[2]; s.gpu = sample[3];
+                    s.vram = sample[4]; s.down = sample[5]; s.up = sample[6];
+                    s.metric = sample[7]; s.blur = sample[8]; s.opacity = sample[9]; s.position = sample[10];
+                } else if (magic == 0x4B544233u) {    // 'KTB3': полный снимок
                     s.cpu = sample[1]; s.ram = sample[2]; s.gpu = sample[3];
                     s.vram = sample[4]; s.down = sample[5]; s.up = sample[6];
                     s.metric = sample[7]; s.blur = sample[8]; s.opacity = sample[9]; s.position = sample[10];
@@ -1663,6 +1743,7 @@ namespace KikiTb {
                             stats.cpu = static_cast<int>(packed & 0xFF);
                             stats.ram = static_cast<int>((packed >> 8) & 0xFF);
                             stats.gpu = static_cast<int>((packed >> 16) & 0xFF);
+                            RecoverTrayStats();
                             int const touched = ApplyStats(1, stats);
                             if (touched == 0) {
                                 result = HRESULT_FROM_WIN32(ERROR_NOT_READY);

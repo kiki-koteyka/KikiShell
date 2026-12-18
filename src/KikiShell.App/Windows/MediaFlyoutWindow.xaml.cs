@@ -9,7 +9,7 @@ using KikiShell.App.Services;
 namespace KikiShell.App.Windows;
 
 /// <summary>Now-playing flyout above the tray. Opens on media keys and track change.</summary>
-public partial class MediaFlyoutWindow : MicaWPF.Controls.MicaWindow
+public partial class MediaFlyoutWindow : System.Windows.Window
 {
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(3.2) };
     private readonly FlyoutMotion _motion;
@@ -53,8 +53,8 @@ public partial class MediaFlyoutWindow : MicaWPF.Controls.MicaWindow
     private void Position()
     {
         var work = FlyoutWindowStyle.WorkAreaNearCursor();
-        // Anchor above the taskbar on the tray side of the active screen.
-        Left = work.Right - ActualWidth - 16;
+        // По центру над таскбаром активного экрана — как нативная громкость Win11.
+        Left = work.Left + (work.Width - ActualWidth) / 2;
         Top = work.Bottom - ActualHeight - 12;
     }
 

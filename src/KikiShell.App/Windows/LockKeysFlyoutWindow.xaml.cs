@@ -12,7 +12,7 @@ namespace KikiShell.App.Windows;
 /// the key is off, the key name and state, and a bottom state bar (wide/solid
 /// when on, short/faint when off). Shows only the key that was pressed.
 /// </summary>
-public partial class LockKeysFlyoutWindow : MicaWPF.Controls.MicaWindow
+public partial class LockKeysFlyoutWindow : System.Windows.Window
 {
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(2.2) };
     private readonly FlyoutMotion _motion;

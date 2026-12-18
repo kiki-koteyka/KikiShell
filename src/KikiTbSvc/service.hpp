@@ -69,6 +69,7 @@ namespace KikiTb {
         winrt::Windows::UI::Xaml::Media::SolidColorBrush cardBackground{ nullptr };
         winrt::Windows::UI::Xaml::Media::Brush cardBlurBrush{ nullptr };
         double cardBlurOpacity = -1.0;
+        int cardBlurRadius = -1;
         winrt::Windows::UI::Xaml::Media::Brush cardBorderBrush{ nullptr };
         winrt::Windows::UI::Xaml::Media::Brush cardTextBrush{ nullptr };
         winrt::Windows::UI::Xaml::Media::Brush cardMutedBrush{ nullptr };
@@ -132,6 +133,7 @@ namespace KikiTb {
         void RegisterStatsAnchor(InstanceHandle handle,
             winrt::Windows::UI::Xaml::FrameworkElement const& element);
         void RegisterStatsContainer(winrt::Windows::UI::Xaml::FrameworkElement const& element);
+        void RecoverTrayStats();
         std::shared_ptr<StatsVisualState> TrayStats() { return m_trayStats; }
 
         std::mutex m_mutex;

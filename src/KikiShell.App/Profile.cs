@@ -23,20 +23,24 @@ internal sealed record EditorSettings(
     TaskbarProfile Taskbar, EditorTheme Theme, string? LogoVariant = null,
     double FlyoutOpacity = 0.94,
     bool MediaFlyout = true, bool LockKeysFlyout = true, bool NextUpFlyout = true, bool VolumeFlyout = true,
-    bool FlyoutBackdropBlur = true, int FlyoutBlurRadius = 9, VolumeSliderAppearance VolumeAppearance = VolumeSliderAppearance.M3,
+    int FlyoutBlurRadius = 9, VolumeSliderAppearance VolumeAppearance = VolumeSliderAppearance.M3,
     TaskbarProfile? LightWindowsProfile = null, TaskbarProfile? DarkWindowsProfile = null, string? WallpaperPreviewPath = null, string MonitorMetric = "RAM", bool MonitorIconEnabled = false,
-    bool MonitorWallpaperWidget = false, double MonitorOpacity = .82, bool MonitorCardBlur = true, string MonitorTrayPosition = "AfterNetwork",
+    bool MonitorWallpaperWidget = false, double MonitorOpacity = .82, bool MonitorCardBlur = true, int MonitorCardBlurRadius = 3, string MonitorTrayPosition = "AfterNetwork",
     bool DockAnimation = false, int DockAnimationType = 0, int DockMaxScale = 120, int DockEffectRadius = 75,
     int DockSpacing = 50, int DockBounceDelay = 500, int DockFocusDuration = 150,
     bool DockDisableVerticalBounce = false, bool DockDisableBounce = false, int DockLerpSpeed = 60,
-    bool DockLabelsMode = false, int DockExcludeSystemMode = 0)
+    bool DockLabelsMode = false, int DockExcludeSystemMode = 0,
+    bool FlyoutTintEnabled = true, string? FlyoutTint = null, string[]? FlyoutTintRecent = null)
 {
     public int MonitorTrayPositionIndex => MonitorTrayPosition switch { "BeforeLanguage" => 1, "BeforeClock" => 2, "End" => 3, _ => 0 };
+    // K-30: вычисляемое, не отдельное состояние — в JSON не пишется.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool FlyoutBackdropBlur => FlyoutBlurRadius > 0;
     public static EditorSettings Default { get; } = new(TaskbarProfile.Default, EditorTheme.Graphite);
     public TaskbarProfile ForWindowsTheme(bool light) => (light ? LightWindowsProfile : DarkWindowsProfile) ?? Taskbar;
     public bool IsValid => Taskbar is { IsValid: true }
         && (LightWindowsProfile is null or { IsValid: true }) && (DarkWindowsProfile is null or { IsValid: true }) && Enum.IsDefined(Theme) && Enum.IsDefined(VolumeAppearance)
-        && MonitorMetric is ("RAM" or "CPU" or "GPU") && MonitorOpacity is >= .3 and <= 1
+        && MonitorMetric is ("RAM" or "CPU" or "GPU") && MonitorOpacity is >= 0 and <= 1 && MonitorCardBlurRadius is >= 0 and <= 40
         && double.IsFinite(FlyoutOpacity) && FlyoutOpacity is >= 0.30 and <= 1.0
         && DockAnimationType is >= 0 and <= 2 && DockMaxScale is >= 101 and <= 220 && DockEffectRadius is >= 1 and <= 300
         && DockSpacing is >= 0 and <= 200 && DockBounceDelay is >= 0 and <= 5000 && DockFocusDuration is >= 50 and <= 1000

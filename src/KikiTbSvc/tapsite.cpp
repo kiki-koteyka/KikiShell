@@ -65,27 +65,9 @@ namespace KikiTb {
         g_comService = Microsoft::WRL::Make<TaskbarAppearanceService>();
 
         OutputDebugStringA("KikiTb: calling Make VisualTreeWatcher\n");
-        // Signal ready immediately so injector doesn't timeout.
-        if (g_readyEvent) {
-            BOOL r = SetEvent(g_readyEvent.get());
-            HANDLE h = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                char buf[128];
-                sprintf_s(buf, "SetSite: SetEvent ready=%d (handle=%p) err=%lu\r\n", r, g_readyEvent.get(), GetLastError());
-                DWORD w = 0; WriteFile(h, buf, (DWORD)strlen(buf), &w, nullptr);
-                CloseHandle(h);
-            }
-        } else {
-            HANDLE h = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h != INVALID_HANDLE_VALUE) {
-                const char* m = "SetSite: g_readyEvent is null!\r\n";
-                DWORD w = 0; WriteFile(h, m, (DWORD)strlen(m), &w, nullptr);
-                CloseHandle(h);
-            }
-        }
-        g_watcher = Microsoft::WRL::Make<VisualTreeWatcher>(diagnostics, nullptr);
+        // K-03: ready сигналит сам watcher после AdviseVisualTreeChange — раньше
+        // SetEvent здесь давал инжектору ложный успех до подписки на дерево.
+        g_watcher = Microsoft::WRL::Make<VisualTreeWatcher>(diagnostics, g_readyEvent ? g_readyEvent.get() : nullptr);
 
         OutputDebugStringA("KikiTb: SetSite done\n");
         return S_OK;
@@ -97,7 +79,11 @@ namespace KikiTb {
 
         const std::wstring path = OwnPath();
         const auto ixde = ResolveIxde();
-        if (path.empty() || !ixde) return E_FAIL;
+        if (path.empty() || !ixde) {
+            // K-04: ранний E_FAIL не должен оставлять g_installed=true навсегда.
+            g_installed.store(false);
+            return E_FAIL;
+        }
 
         // XAML в свежем explorer поднимается небыстро: при раннем запуске приложения
         // все попытки за 9 с падали с E_FAIL, и модуль оставался в проводнике без TAP.

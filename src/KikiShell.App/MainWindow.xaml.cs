@@ -27,6 +27,9 @@ public partial class MainWindow : Window
                 bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
                 bmp.EndInit();
                 DesktopImage.Source = bmp;
+                // то же превью обоев в стенде KikiMon: дефолтная рисованная картинка заменяется реальной
+                if (FindName("MonitorPreviewWallpaper") is System.Windows.Controls.Image monitorWallpaper)
+                    monitorWallpaper.Source = bmp;
             }
         }
         catch { }
@@ -94,6 +97,8 @@ public partial class MainWindow : Window
             var current = ReadWindowsLightTheme();
             if (current == _windowsLight) return;
             _windowsLight = current;
+
+            if (_flyoutReady && _loadedSavedProfile) Services.FlyoutHost.RefreshAllAppearance();
         }));
     }
     private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -158,6 +163,8 @@ public partial class MainWindow : Window
     {
         _store = store;
         InitializeComponent();
+        TintPopup.CustomPopupPlacementCallback = PlaceTintPopup;
+        Deactivated += (_, _) => TintPopup.IsOpen = false;
         _profileSave.Tick += (_, _) => FlushProfileSave();
         _flyoutSave.Tick += (_, _) => FlushFlyoutSave();
         AttachSegmentPill(ThemeSegmentFrame);
@@ -176,6 +183,7 @@ public partial class MainWindow : Window
         _ready = true;
         LoadUserWallpaper();
         _windowsLight = ReadWindowsLightTheme();
+
         RefreshStartup();
         ShowDraft(_saved, notice);
         LoadFlyoutSettings();
@@ -200,7 +208,9 @@ public partial class MainWindow : Window
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= WindowsPreferenceChanged;
             DisposeMonitor();
             _closing.Cancel();
-            _closing.Dispose();
+            // Не Dispose: CheckUpdates (async void) может ещё читать _closing.Token после await.
+            _profileSave.Stop();
+            _flyoutSave.Stop();
             if (startRuntime) Services.FlyoutHost.Shutdown();
             if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
             _trayLogo?.Dispose();
@@ -228,8 +238,7 @@ public partial class MainWindow : Window
 
     private void PickPreviewColor(object sender, RoutedEventArgs e)
     {
-        var picker = new Windows.ColorPickerWindow(this, "Тон предпросмотра", _previewTint ?? "#0F0F0F");
-        if (picker.ShowDialog() == true) SetPreviewTint(picker.SelectedHex);
+        OpenTintPopup(PreviewColorButton, _previewTint ?? "#0F0F0F", none: false, recent: null, allowNone: false);
     }
 
     private void ChooseTintPreset(object sender, RoutedEventArgs e) =>
@@ -614,7 +623,7 @@ public partial class MainWindow : Window
 
     // --- Скользящая пилюля сегментов -----------------------------------------
 
-    private void AttachSegmentPill(Border frame)
+    internal static void AttachSegmentPill(Border frame)
     {
         var grid = new Grid();
         var content = frame.Child;
@@ -635,7 +644,7 @@ public partial class MainWindow : Window
         frame.SizeChanged += (_, _) => MoveSegmentPill(frame, animate: false);
     }
 
-    private void MoveSegmentPill(Border frame, bool animate)
+    internal static void MoveSegmentPill(Border frame, bool animate)
     {
         if (frame.Child is not Grid grid || frame.Tag is not Border pill) return;
         var selected = FindCheckedSegment(grid);
@@ -750,10 +759,12 @@ public partial class MainWindow : Window
     private async void ApplyWindows(object? sender, RoutedEventArgs? e)
     {
         if (_applying) return;
-        // Snapshot the settings before leaving the UI thread.
+        // Snapshot the settings before leaving the UI thread (Draft читает UI-контролы —
+        // из Task.Run это thread-affinity нарушение).
         var policy = KikiTb.PolicyOf(Draft.Taskbar);
         var radius = Draft.Taskbar.BlurRadius;
         var tintAbgr = TintAbgrFromDraft();
+        var showBorder = Draft.Taskbar.ShowBorder;
         if (_applied || policy is null || policy == 0) { RestoreWindows(); return; }
         var safety = KikiTb.InjectionSafety();
         if (safety is not null) { DrawStatus("KikiTB: " + safety); return; }
@@ -778,7 +789,7 @@ public partial class MainWindow : Window
                 var result = KikiTb.Apply(policy.Value, radius, tintAbgr);
                 if (!result.ok) return result;
                 // линия панели — часть профиля (импорт show_line): применяем вместе с фоном
-                _ = KikiTb.SetBorderVisibility(Draft.Taskbar.ShowBorder);
+                _ = KikiTb.SetBorderVisibility(showBorder);
                 return result;
             });
             if (applied.ok)
@@ -808,6 +819,10 @@ public partial class MainWindow : Window
         {
             var (ok, _) = KikiTb.Restore();
             if (!ok) { DrawStatus("KikiTB: откат не подтверждён."); return; }
+            // Натив RestoreAll выгрузил и кольцо статистики: сбросить флаги клиента,
+            // чтобы повторная инъекция была возможна без перезапуска приложения.
+            _statsInjected = false;
+            _statsHostInjected = false;
             DrawStatus(ok ? "KikiTB: прежний фон панели восстановлен." : "KikiTB: откат не прошёл, проверьте панель.");
         }
         catch { DrawStatus("KikiTB: сервис не доступен; откат не подтверждён."); return; }
@@ -941,9 +956,11 @@ public partial class MainWindow : Window
     private void LoadFlyoutSettings()
     {
         _flyoutReady = false;
+        Windows.VolumeFlyoutWindow.RestoreOrphanedOsd();
         FlyoutOpacitySlider.Value = _saved.FlyoutOpacity * 100;
         FlyoutOpacityValue.Text = $"{Math.Round(_saved.FlyoutOpacity * 100)}%";
         FlyoutBlurRadiusChoice.Value = _saved.FlyoutBlurRadius;
+        RefreshFlyoutTintUi();
         (_saved.VolumeAppearance switch
         {
             VolumeSliderAppearance.Teeth => VolumeTeethChoice,
@@ -961,8 +978,9 @@ public partial class MainWindow : Window
     private void ApplyFlyoutSettings()
     {
         Services.FlyoutHost.FlyoutOpacity = _saved.FlyoutOpacity;
-        Services.FlyoutHost.FlyoutBackdropBlur = _saved.FlyoutBlurRadius > 0;
         Services.FlyoutHost.FlyoutBlurRadius = _saved.FlyoutBlurRadius;
+        Services.FlyoutHost.FlyoutTint = _saved.FlyoutTint;
+        Services.FlyoutHost.FlyoutTintEnabled = _saved.FlyoutTintEnabled;
         Services.FlyoutHost.MediaFlyoutEnabled = _saved.MediaFlyout;
         Services.FlyoutHost.VolumeFlyoutEnabled = _saved.VolumeFlyout;
         Services.FlyoutHost.LockKeysEnabled = _saved.LockKeysFlyout;
@@ -971,6 +989,91 @@ public partial class MainWindow : Window
         Services.FlyoutHost.ApplyCardTint(FlyoutBackgroundPreview);
         Services.FlyoutHost.RefreshVisibleAppearance();
         Services.FlyoutHost.RefreshAllAppearance();
+    }
+
+    // История цветов подложки: новый вперёд, без повторов, не больше шести.
+    private static string[] RememberTint(EditorSettings saved, string hex)
+    {
+        var list = new List<string> { hex };
+        foreach (var item in saved.FlyoutTintRecent ?? Array.Empty<string>())
+        {
+            if (list.Count >= 6) break;
+            if (item is null || list.Exists(h => string.Equals(h, item, StringComparison.OrdinalIgnoreCase))) continue;
+            list.Add(item);
+        }
+        return list.ToArray();
+    }
+
+    private void RefreshFlyoutTintUi()
+    {
+        var enabled = _saved.FlyoutTintEnabled;
+        var color = System.Windows.Media.Color.FromRgb(0, 0, 0);
+        try { color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(_saved.FlyoutTint ?? "#000000"); } catch { }
+        FlyoutTintText.Text = enabled ? $"#{color.R:X2}{color.G:X2}{color.B:X2}" : "Без тинта";
+        var brush = new System.Windows.Media.SolidColorBrush(color);
+        brush.Freeze();
+        FlyoutTintSwatch.Background = brush;
+        FlyoutTintOff.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        FlyoutOpacitySlider.IsEnabled = enabled;
+        FlyoutOpacityValue.Opacity = enabled ? 1 : 0.45;
+    }
+
+    // --- Выпадающая панель цвета (подложка флайаутов и тон предпросмотра) -----------------
+
+    private int _tintPopupTarget; // 0 — подложка флайаутов, 1 — тон предпросмотра
+    private long _tintPopupClosedAt;
+
+    private CustomPopupPlacement[] PlaceTintPopup(System.Windows.Size popupSize, System.Windows.Size targetSize, System.Windows.Point offset) =>
+        // правый край панели — по правому краю кнопки, открывается вверх
+        new[] { new System.Windows.Controls.Primitives.CustomPopupPlacement(new System.Windows.Point(targetSize.Width - popupSize.Width, -popupSize.Height + 4), PopupPrimaryAxis.Horizontal) };
+
+    private void OpenTintPopup(System.Windows.Controls.Button target, string hex, bool none, string[]? recent, bool allowNone)
+    {
+        if (target == FlyoutTintButton && (!_flyoutReady || !_loadedSavedProfile)) return;
+        // При StaysOpen=False клик по кнопке закрывает Popup на MouseDown и сразу шлёт Click — не переоткрываем обратно.
+        if (Environment.TickCount64 - _tintPopupClosedAt < 250) return;
+        _tintPopupTarget = target == PreviewColorButton ? 1 : 0;
+        TintPicker.Changed -= TintPickerChanged;
+        TintPicker.Changed += TintPickerChanged;
+        TintPopup.PlacementTarget = target;
+        TintPicker.Open(hex, none, recent, allowNone);
+        TintPopup.IsOpen = true;
+    }
+
+    private void TintPickerChanged(string? hex)
+    {
+        if (_tintPopupTarget == 1)
+        {
+            if (hex is not null) SetPreviewTint(hex);
+            return;
+        }
+        ApplyFlyoutTint(hex, hex is not null, remember: false);
+    }
+
+    private void TintPopupClosed(object? sender, EventArgs e)
+    {
+        _tintPopupClosedAt = Environment.TickCount64;
+        if (_tintPopupTarget != 0) return;
+        ApplyFlyoutTint(TintPicker.IsNone ? null : TintPicker.CurrentHex, !TintPicker.IsNone);
+    }
+
+    private void FlyoutTintClicked(object sender, RoutedEventArgs e) =>
+        OpenTintPopup(FlyoutTintButton, _saved.FlyoutTint ?? "#000000", !_saved.FlyoutTintEnabled, _saved.FlyoutTintRecent, allowNone: true);
+
+    // remember=false — живой предпросмотр при переборе; в историю цвет попадает один раз, при закрытии панели.
+    private void ApplyFlyoutTint(string? hex, bool enabled, bool remember = true)
+    {
+        if (!_flyoutReady || !_loadedSavedProfile) return;
+        _saved = _saved with
+        {
+            FlyoutTintEnabled = enabled,
+            // Цвет запоминаем и при «Без тинта»: включить обратно — вернётся прежний цвет.
+            FlyoutTint = hex ?? _saved.FlyoutTint,
+            FlyoutTintRecent = remember && hex is not null ? RememberTint(_saved, hex) : _saved.FlyoutTintRecent,
+        };
+        RefreshFlyoutTintUi();
+        if (remember) SaveFlyoutSettings(enabled ? "цвет подложки обновлён." : "тинт подложки выключен.");
+        else ApplyFlyoutSettings();
     }
 
     private void SaveFlyoutSettings(string status)
@@ -1004,7 +1107,7 @@ public partial class MainWindow : Window
     private void FlyoutOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!_flyoutReady || !_loadedSavedProfile) return;
-        var opacity = Math.Clamp(e.NewValue / 100.0, 0.30, 1.0);
+        var opacity = Math.Clamp(e.NewValue / 100.0, 0.30, 1.0); // минимум 30%: ниже просвечивают края фона и бледнеет текст
         FlyoutOpacityValue.Text = $"{Math.Round(opacity * 100)}%";
         _saved = _saved with { FlyoutOpacity = opacity };
         SaveFlyoutSettings($"прозрачность {Math.Round(opacity * 100)}%.");
@@ -1014,7 +1117,7 @@ public partial class MainWindow : Window
     {
         if (!_flyoutReady || !_loadedSavedProfile) return;
         var radius = (int)Math.Round(Math.Clamp(e.NewValue, 0, 40));
-        _saved = _saved with { FlyoutBlurRadius = radius, FlyoutBackdropBlur = radius > 0 };
+        _saved = _saved with { FlyoutBlurRadius = radius };
         SaveFlyoutSettings(radius > 0 ? $"размытие фона {radius} px." : "размытие фона выключено.");
     }
 

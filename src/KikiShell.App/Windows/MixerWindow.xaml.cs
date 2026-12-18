@@ -13,7 +13,7 @@ using KikiShell.App.Services;
 namespace KikiShell.App.Windows;
 
 /// <summary>Список приложений: отдельная карточка над мастер-строкой, как в моке.</summary>
-public partial class MixerWindow : MicaWPF.Controls.MicaWindow
+public partial class MixerWindow : System.Windows.Window
 {
     /// <summary>true — курсор на списке (родитель держит авто-скрытие).</summary>
     public event Action<bool>? HoverChanged;
@@ -35,9 +35,6 @@ public partial class MixerWindow : MicaWPF.Controls.MicaWindow
     {
         InitializeComponent();
         FlyoutWindowStyle.ExcludeFromTaskSwitcher(this);
-        CustomWindowChrome.CaptionHeight = 0;
-        CustomWindowChrome.UseAeroCaptionButtons = false;
-        CustomWindowChrome.GlassFrameThickness = new Thickness(0);
         VolumeService.Instance.Updated += OnUpdated;
         Closed += (_, _) => VolumeService.Instance.Updated -= OnUpdated;
         MouseEnter += (_, _) => HoverChanged?.Invoke(true);

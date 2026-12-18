@@ -79,6 +79,13 @@ int wmain(int argc, wchar_t* argv[]) {
         dllName = dllName ? dllName + 1 : dllPath;
         if (AnyKikiTbModuleLoaded(process) || ModuleLoaded(process, dllName)) {
         CloseHandle(process);
+        // K-06: «модуль загружен» ещё не значит «сервис жив». Проверяем командный
+        // канал: если MMF нет — DLL висит в explorer мёртвым грузом, нужен рестарт.
+        if (!OpenFileMappingW(FILE_MAP_READ, FALSE, KikiTb::SharedName)) {
+            Log(L"REFUSED: module loaded but command MMF missing (service dead)\n");
+            wprintf(L"KikiTbInject: module loaded but service is dead - restart explorer\n");
+            return 5;
+        }
         Log(L"REFUSED: KikiTb module already loaded in explorer (tap busy)\n");
         wprintf(L"KikiTbInject: TAP already installed\n");
         return 0;

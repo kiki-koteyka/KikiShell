@@ -13,12 +13,17 @@ using KikiShell.App.Services;
 namespace KikiShell.App.Windows;
 
 /// <summary>Флайаут громкости: мастер-строка с кнопками/слайдером и раскрывающийся микшер приложений.</summary>
-public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
+public partial class VolumeFlyoutWindow : System.Windows.Window
 {
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(2.6) };
+    // Проводник показывает системный OSD с задержкой после клавиши: одного вызова на нажатии мало.
+    private readonly DispatcherTimer _osdGuard = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private int _osdGuardTicks;
     private readonly FlyoutMotion _motion;
-    private readonly BackdropBlur _blur;
+    private BackdropBlur? _blur;
+    private Window? _blurHost;
     private bool _updatingUi;
+    private bool _dragHold;
     private bool _dragging;
     private MixerWindow? _mixer;
 
@@ -26,26 +31,35 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     {
         InitializeComponent();
         FlyoutWindowStyle.ExcludeFromTaskSwitcher(this);
-        CustomWindowChrome.CaptionHeight = 0;
-        CustomWindowChrome.UseAeroCaptionButtons = false;
-        CustomWindowChrome.GlassFrameThickness = new Thickness(0);
         _motion = new(this, Slide, Card, Position);
-        _blur = new BackdropBlur(this);
+        _osdGuard.Tick += (_, _) =>
+        {
+            if (++_osdGuardTicks > 12 || !IsVisible) { _osdGuard.Stop(); return; }
+            HideNativeOsd();
+        };
         _autoHide.Tick += (_, _) =>
         {
             _autoHide.Stop();
-            if (IsInteracting()) _autoHide.Start(); else HideFlyout();
+            // Решение по факту: capture, курсор на окне (Win32-поллинг) или в открытом микшере.
+            // _dragHold в решении не участвует: залипший hold не должен держать окно вечно.
+            var mixer = _mixer is { IsOpen: true } ? _mixer : null;
+            var interacting = IsMouseCaptureWithin || PointerInside(this)
+                || (mixer is not null && (PointerInside(mixer) || mixer.IsMouseCaptureWithin));
+            Log.Write($"tick: interacting={interacting}");
+            if (interacting) _autoHide.Start(); else HideFlyout();
         };
-        MouseEnter += (_, _) => KeepOpen();
-        MouseMove += (_, _) => { if (IsVisible) KeepOpen(); };
-        MouseLeave += (_, _) => RestartAutoHide();
-        IsVisibleChanged += (_, _) => { if (!IsVisible) _dragging = false; };
+        // Скрытие не зависит от мышиных событий (они на этом окне не приходят): поллит таймер.
+        MouseEnter += (_, _) => { Log.Write("mouse: enter"); };
+        MouseLeave += (_, _) => { Log.Write("mouse: leave"); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) _dragging = false;
+        };
         VolumeService.Instance.Updated += OnUpdated;
         Closed += (_, _) =>
         {
             VolumeService.Instance.Updated -= OnUpdated;
             RestoreNativeOsd();
-            _blur.Dispose();
             _autoHide.Stop();
             if (_mixer is { } m) { m.Close(); _mixer = null; }
         };
@@ -55,51 +69,84 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     // --- Показ/скрытие ------------------------------------------------------
 
-    public void ShowFlyout()
+    public void ShowFlyout() => ShowFlyout(suppressNativeOsd: true);
+
+    internal void ShowFlyout(bool suppressNativeOsd)
     {
-        UpdateContent(VolumeService.Instance.SnapshotLive()
-            ?? VolumeService.Instance.Snapshot(refreshSessions: false));
-        if (!IsVisible) HideNativeOsd();
-        Services.FlyoutHost.ApplyAppearance(this, Card);
-        ApplyBlur();
-        _motion.Show();
-        RestartAutoHide();
+        try
+        {
+            UpdateContent(VolumeService.Instance.SnapshotLive()
+                ?? VolumeService.Instance.Snapshot(refreshSessions: false));
+            if (suppressNativeOsd && !IsVisible)
+            {
+                HideNativeOsd();
+                _osdGuardTicks = 0;
+                _osdGuard.Stop();
+                _osdGuard.Start();
+            }
+            Services.FlyoutHost.ApplyAppearance(this, Card);
+            _motion.Show();
+            _dragHold = false;
+            _autoHide.Stop();
+            _autoHide.Start(); // поллинг курсора сам решит на первом тике
+        }
+        catch (Exception ex)
+        {
+            // Исключение не должно оставлять окно в подвешенном состоянии.
+            Log.Write($"show FAIL {ex.Message}");
+            HideFlyout();
+        }
     }
 
     public void HideFlyout()
     {
-        RestoreNativeOsd();
+        Log.Write("hide: HideFlyout");
+        _dragHold = false;
+        Services.FlyoutHost.HideHost(this); // страховка: стеклянный хост не переживает скрытие
+        try { RestoreNativeOsd(); } catch { }
+        _osdGuard.Stop();
         _autoHide.Stop();
-        _motion.Hide();
-        if (_mixer is { IsOpen: true } mixer) mixer.Hide();
+        try { _motion.Hide(); }
+        catch { Hide(); } // анимация не поднялась — прячем принудительно
+        try { if (_mixer is { IsOpen: true } mixer) mixer.Hide(); } catch { }
     }
 
     private void RestartAutoHide()
     {
         _autoHide.Stop();
-        if (IsVisible && !IsInteracting())
+        if (IsVisible)
+        {
             _autoHide.Start();
+            Log.Write("autohide: started");
+        }
     }
 
     private void KeepOpen()
     {
-        _autoHide.Stop(); // показом управляет ShowFlyout; _motion.Show здесь застревал
+        // Таймер НЕ останавливаем: тик сам решает по геометрии, останавливать нельзя —
+        // self-heal скрытия и удержание в drag живут в тике. Исключение expand не оставит окно.
+        _dragHold = true;
+    }
+
+    private void ReleaseHold()
+    {
+        _dragHold = false;
+        RestartAutoHide();
     }
 
     private static bool PointerInside(Window window)
     {
-        if (!window.IsVisible || !window.IsLoaded
-            || window.ActualWidth <= 0 || window.ActualHeight <= 0) return false;
-
-        var point = Mouse.GetPosition(window);
-        return point.X >= 0 && point.Y >= 0
-            && point.X < window.ActualWidth
-            && point.Y < window.ActualHeight;
+        // WPF mouse-tracking на этом окне мёртв (tool-window/backdrop) — поллим Win32.
+        if (!window.IsVisible || !window.IsLoaded) return false;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var rect)) return false;
+        if (!GetCursorPos(out var pt)) return false;
+        return pt.X >= rect.Left && pt.X < rect.Right && pt.Y >= rect.Top && pt.Y < rect.Bottom;
     }
 
     private bool IsInteracting()
     {
-        if (PointerInside(this) || IsMouseCaptureWithin)
+        if (_dragHold || PointerInside(this) || IsMouseCaptureWithin)
             return true;
 
         return _mixer is { IsOpen: true } mixer
@@ -109,38 +156,95 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     private void Position()
     {
         var work = FlyoutWindowStyle.WorkAreaNearCursor();
+        // По центру над таскбаром — как нативная громкость Win11.
         Left = work.Left + (work.Width - ActualWidth) / 2;
         Top = work.Bottom - ActualHeight - 12;
     }
 
-    private void ApplyBlur()
+    internal double AppliedCompositionBlurRadius => 0;
+
+    // Окно-подложка под флайаутом: на нём живёт DesktopWindowTarget с размытием рабочего стола.
+    // На HwndSource самого флайаута спрайт рисуется ПОВЕРХ WPF-контента (текст пропадает) —
+    // поэтому размытие вынесено на отдельный HWND, закреплённый ниже окна громкости.
+    private Window EnsureBlurHost()
     {
-        var radius = Services.FlyoutHost.FlyoutBlurRadius;
-        try
+        if (_blurHost is { IsLoaded: true }) return _blurHost;
+        var rect = CardHostRect();
+        _blurHost?.Close();
+        _blurHost = new Window
         {
-            if (radius > 0)
-            {
-                // Системный backdrop глушим: слой размытия даёт композиция, два бэкдропа конфликтуют.
-                SystemBackdropType = MicaWPF.Core.Enums.BackdropType.None;
-                MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(this, MicaWPF.Core.Enums.BackdropType.None);
-                Background = System.Windows.Media.Brushes.Transparent;
-                _blur.SetRadius(radius);
-            }
-            else if (_blur.IsActive)
-            {
-                _blur.SetRadius(0);
-                Background = System.Windows.Media.Brushes.Transparent;
-            }
-        }
-        catch (Exception ex)
+            Width = Math.Max(rect.w, 60),
+            Height = Math.Max(rect.h, 40),
+            WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Topmost = true,
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x0D, 0x0D, 0x0D)),
+            Left = Left + rect.x, Top = Top + rect.y,
+        };
+        _blur = new BackdropBlur(_blurHost);
+        _blurHost.Show();
+        if (IsLoaded) SyncBlurHostBounds();
+        FlyoutWindowStyle.PinWindowBelow(_blurHost, this);
+        return _blurHost;
+    }
+
+    // Подложка строго по карточке: пластина размером с окно торчала вокруг карточки
+    // статичной «рамкой», не зависящей от слайдера непрозрачности.
+    // RenderTransform (Slide) не учитывается — подложка стоит на месте раскладки.
+    private (double x, double y, double w, double h, double radius) CardHostRect()
+    {
+        var card = Card;
+        if (card is { } && card.ActualWidth >= 1 && card.ActualHeight >= 1 && IsLoaded)
         {
-            Log.Write($"blur apply FAIL {ex.Message}");
-            // откат: без прозрачности и без размытия, системная схема
-            _blur.SetRadius(0);
-            Background = (System.Windows.Media.Brush)FindResource("Surface");
-            SystemBackdropType = MicaWPF.Core.Enums.BackdropType.Acrylic;
-            MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(this, MicaWPF.Core.Enums.BackdropType.Acrylic);
+            var origin = card.TranslatePoint(new System.Windows.Point(0, 0), this);
+            var radius = card.CornerRadius.TopLeft;
+            if (radius <= 0) radius = 12;
+            // 1px наружу: пластина заходит под край карточки, без белой щели по периметру.
+            return (origin.X - 1, origin.Y - 1, card.ActualWidth + 2, card.ActualHeight + 2, radius + 1);
         }
+        return (0, 0, Math.Max(ActualWidth, 60), Math.Max(ActualHeight, 40), 14);
+    }
+
+    private void SyncBlurHostBounds()
+    {
+        if (_blurHost is not { } host || !host.IsLoaded) return;
+        var rect = CardHostRect();
+        host.Width = Math.Max(rect.w, 60);
+        host.Height = Math.Max(rect.h, 40);
+        host.Left = Left + rect.x;
+        host.Top = Top + rect.y;
+        ApplyRoundedRegion(host, (int)Math.Round(rect.radius));
+    }
+
+    private static void ApplyRoundedRegion(Window window, int radius)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+        if (window.ActualWidth < 1 || window.ActualHeight < 1) return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+        var w = (int)Math.Ceiling(window.ActualWidth * dpi.DpiScaleX);
+        var h = (int)Math.Ceiling(window.ActualHeight * dpi.DpiScaleY);
+        var r = (int)Math.Round(radius * dpi.DpiScaleX);
+        var region = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
+        SetWindowRgn(hwnd, region, true);
+    }
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+    private System.Windows.Media.Color TintColor =>
+        Services.FlyoutHost.EffectiveLight ? System.Windows.Media.Color.FromRgb(245, 245, 245) : System.Windows.Media.Color.FromRgb(0, 0, 0);
+
+    internal bool TryApplyCompositionBlur(double radius, byte alpha)
+    {
+        // Заглушка: двухоконная композиция больше не используется (Accent Policy).
+        _blur?.SetRadius(0);
+        _blurHost?.Hide();
+        Background = System.Windows.Media.Brushes.Transparent;
+        return false;
     }
 
     // --- Обновление ---------------------------------------------------------
@@ -215,6 +319,7 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
             {
                 _mixer.Hide();
                 RotateChevron(0);
+                ReleaseHold();
             }
             else
             {
@@ -240,10 +345,13 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         };
         mixer.HoverChanged += hovered =>
         {
-            if (hovered)
-                KeepOpen();
-            else
-                RestartAutoHide();
+            // Hover только продлевает окно: держать его вечно нельзя (залипший _dragHold).
+            RestartAutoHide();
+        };
+        mixer.Closed += (_, _) =>
+        {
+            // Hold мог быть поставлен этим микшером: отпускаем только если он всё ещё текущий.
+            if (ReferenceEquals(_mixer, mixer)) { _mixer = null; ReleaseHold(); }
         };
         return mixer;
     }
@@ -263,26 +371,28 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
     // (ребёнок DesktopWindowContentBridge → DesktopWindowXamlSource → InputSite).
     // Сдвигаем его за экран и делаем проницаемым, при закрытии окна восстанавливаем.
 
-    private static IntPtr? _osdIsland;
-    private static bool _osdHidden;
+    private IntPtr? _osdIsland;
+    private bool _osdHidden;
 
-    private static void HideNativeOsd()
+    private void HideNativeOsd()
     {
         try
         {
             // XAML-остров контентный: позиция живёт в composition, SetWindowPos его не двигает.
             // HideVolumeOSD на Win11 скрывает через SW_MINIMIZE, возвращает через SW_RESTORE.
-            var island = _osdIsland = FindOsdIsland(); // без ??=: ручка могла протухнуть
+            IntPtr? island = FindOsdIsland(); // без ??=: ручка могла протухнуть
             if (island is not { } handle || handle == IntPtr.Zero) return;
-            if (_osdHidden) return;
+            // Повторные вызовы: проводник мог развернуть остров у нас за спиной.
+            if (IsIconic(handle)) { if (_osdIsland is null) _osdIsland = (IntPtr)handle; _osdHidden = true; return; }
             if (!ShowWindow(handle, SwMinimize)) return;
+            _osdIsland = (IntPtr)handle;
             _osdHidden = true;
             Log.Write("osd: native hidden");
         }
         catch (Exception ex) { Log.Write($"osd: hide FAIL {ex.Message}"); }
     }
 
-    private static void RestoreNativeOsd()
+    private void RestoreNativeOsd()
     {
         if (!_osdHidden) return;
         try
@@ -306,17 +416,38 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
         IntPtr island = IntPtr.Zero;
         while ((island = FindWindowExW(IntPtr.Zero, island, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero)
         {
-            var bridge = FindWindowExW(island, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null);
-            if (bridge == IntPtr.Zero) continue;
-            if (FindWindowExW(bridge, IntPtr.Zero, "Windows.UI.Input.InputSite.WindowClass", null) == IntPtr.Zero) continue;
-            // Отличаем OSD-остров от острова панели задач: OSD маленький и у нижнего края,
-            // панель — во всю ширину экрана.
-            if (!GetWindowRect(island, out var rect)) continue;
-            var screen = Screen.FromHandle(island).Bounds;
-            if (rect.Right - rect.Left >= screen.Width * 0.4) continue;
-            return island;
+            if (IsOsdIsland(island)) return island;
         }
         return IntPtr.Zero;
+    }
+
+    private static bool IsOsdIsland(IntPtr island)
+    {
+        var bridge = FindWindowExW(island, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null);
+        if (bridge == IntPtr.Zero) return false;
+        if (FindWindowExW(bridge, IntPtr.Zero, "Windows.UI.Input.InputSite.WindowClass", null) == IntPtr.Zero) return false;
+        // Отличаем OSD-остров от острова панели задач: OSD маленький и у нижнего края,
+        // панель — во всю ширину экрана.
+        if (!GetWindowRect(island, out var rect)) return false;
+        var screen = Screen.FromHandle(island).Bounds;
+        return rect.Right - rect.Left < screen.Width * 0.4;
+    }
+
+    // K-32: прежний экземпляр мог умереть с OSD в SW_MINIMIZE — новый экземпляр
+    // при старте разворачивает все свёрнутые OSD-острова, иначе томность невидима до рестарта explorer.
+    public static void RestoreOrphanedOsd()
+    {
+        try
+        {
+            IntPtr island = IntPtr.Zero;
+            var restored = 0;
+            while ((island = FindWindowExW(IntPtr.Zero, island, "XamlExplorerHostIslandWindow", null)) != IntPtr.Zero)
+            {
+                if (IsOsdIsland(island) && IsIconic(island) && ShowWindow(island, SwRestore)) restored++;
+            }
+            if (restored > 0) Log.Write($"osd: restored {restored} orphaned island(s)");
+        }
+        catch (Exception ex) { Log.Write($"osd: orphan restore FAIL {ex.Message}"); }
     }
 
     private const int SwMinimize = 6;
@@ -330,6 +461,15 @@ public partial class VolumeFlyoutWindow : MicaWPF.Controls.MicaWindow
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint point);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr window);

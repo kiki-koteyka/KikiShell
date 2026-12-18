@@ -80,15 +80,24 @@ internal sealed class VolumeService : IDisposable
         var worker = _worker;
         _worker = null;
         Volatile.Write(ref _latest, null);
-        worker?.BeginInvoke(() =>
+        if (worker is null || worker.HasShutdownStarted) return;
+        try
         {
-            _ticker?.Stop();
-            _ticker = null;
-            DetachDevice();
-            _enumerator?.Dispose();
-            _enumerator = null;
-            worker.BeginInvokeShutdown(DispatcherPriority.Normal);
-        });
+            worker.BeginInvoke(() =>
+            {
+                try
+                {
+                    _ticker?.Stop();
+                    _ticker = null;
+                    DetachDevice();
+                    _enumerator?.Dispose();
+                    _enumerator = null;
+                    worker.BeginInvokeShutdown(DispatcherPriority.Normal);
+                }
+                catch { }
+            });
+        }
+        catch (InvalidOperationException) { } // очередь уже останавливается при выходе
     }
 
     private void OnSessionCreated(object sender, AudioSessionControl session)
@@ -150,26 +159,17 @@ internal sealed class VolumeService : IDisposable
 
     public VolumeSnapshot? Snapshot(bool refreshSessions = true) => Volatile.Read(ref _latest);
 
-    /// <summary>Свежий снапшот: синхронный Tick на воркере (для показа флайаута без лага).
-    /// С таймаутом: застрявший CoreAudio-вызов не заморозит UI-поток — вернём кэш.</summary>
+    /// <summary>Показ без лага: кэш сразу, свежий тик воркера догоняет асинхронно
+    /// (Updated придёт на UI-потоке и обновит содержимое). Блокировать UI-поток до 250 мс
+    /// нельзя: задерживало анимации и Completed скрытия — путь к «прозрачному» HWND.</summary>
     public VolumeSnapshot? SnapshotLive()
     {
+        var snapshot = Volatile.Read(ref _latest);
         var worker = _worker;
-        if (worker is null || _disposed) return Volatile.Read(ref _latest);
-        VolumeSnapshot? fresh = null;
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        try
-        {
-            worker.BeginInvoke(() =>
-            {
-                try { TickCore(); } finally { done.TrySetResult(true); }
-            });
-        }
-        catch { return Volatile.Read(ref _latest); }
-        try { done.Task.Wait(TimeSpan.FromMilliseconds(250)); }
-        catch { }
-        fresh = Volatile.Read(ref _latest);
-        return fresh;
+        if (worker is null || _disposed) return snapshot;
+        try { worker.BeginInvoke(TickCore); }
+        catch { /* воркер уже останавливается — вернём кэш */ }
+        return snapshot;
     }
 
     private void TickCore()
@@ -194,20 +194,24 @@ internal sealed class VolumeService : IDisposable
     {
         if (_sessions?.Sessions is not { } collection) return [];
         var list = new List<SessionVolume>();
-        for (var i = 0; i < collection.Count; i++)
-        foreach (var session in new[] { collection[i] })
+        try
         {
-            try
+            for (var i = 0; i < collection.Count; i++)
             {
-                var simple = session.SimpleAudioVolume;
-                list.Add(new SessionVolume(
-                    session.GetSessionInstanceIdentifier,
-                    GetSessionName(session),
-                    simple.Volume,
-                    simple.Mute, (int)session.GetProcessID));
+                try
+                {
+                    var session = collection[i];
+                    var simple = session.SimpleAudioVolume;
+                    list.Add(new SessionVolume(
+                        session.GetSessionInstanceIdentifier,
+                        GetSessionName(session),
+                        simple.Volume,
+                        simple.Mute, (int)session.GetProcessID));
+                }
+                catch { }
             }
-            catch { }
         }
+        catch { } // NAudio может поменять коллекцию между Count и обращением по индексу
         return list.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
@@ -263,12 +267,19 @@ internal sealed class VolumeService : IDisposable
     private AudioSessionControl? FindSession(string id)
     {
         if (_sessions?.Sessions is not { } collection) return null;
-        for (var i = 0; i < collection.Count; i++)
-        foreach (var session in new[] { collection[i] })
+        try
         {
-            try { if (session.GetSessionInstanceIdentifier == id) return session; }
-            catch { }
+            for (var i = 0; i < collection.Count; i++)
+            {
+                try
+                {
+                    var session = collection[i];
+                    if (session.GetSessionInstanceIdentifier == id) return session;
+                }
+                catch { }
+            }
         }
+        catch { }
         return null;
     }
 

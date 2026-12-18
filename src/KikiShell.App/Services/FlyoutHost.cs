@@ -28,39 +28,87 @@ internal static class FlyoutHost
     public static bool LockKeysEnabled { get; set; } = true;
     public static bool NextUpEnabled { get; set; } = true;
     public static bool VolumeFlyoutEnabled { get; set; } = true;
-    /// <summary>Card opacity for every flyout (0.30..1.0), persisted in editor.json.</summary>
+    /// <summary>Card opacity for every flyout (0..1.0), persisted in editor.json.</summary>
     public static double FlyoutOpacity { get; set; } = 0.94;
-    public static bool FlyoutBackdropBlur { get; set; } = true;
-    /// <summary>Шкала KikiTB 0-40 px: 0 — без размытия (backdrop None), &gt;0 — акрил.
-    /// Системный acrylic в Windows радиус не экспонирует — значение сейчас работает как порог.</summary>
+    // Светлая тема флайаутов убрана (решение пользователя 2026-12-11): палитра и тинт всегда тёмные.
+    internal static bool EffectiveLight => false;
+    // K-30: одно поле блюра — радиус, 0 = выкл.
     public static int FlyoutBlurRadius { get; set; } = 9;
+    /// <summary>Цвет тинта подложки (HEX); null — чёрный, как было по умолчанию.</summary>
+    public static string? FlyoutTint { get; set; }
+    /// <summary>Без тинта карточка показывает только размытый фон (плотность не действует).</summary>
+    public static bool FlyoutTintEnabled { get; set; } = true;
+    /// <summary>Насколько темнее показывать размытый фон в режиме «Без тинта» (ступени экспозиции).</summary>
+    public const double NoTintDim = -1.5;
 
-    // Тинт по умолчанию чёрный: при прозрачности читается текст, при размытии карточка выделяется.
-    public const byte TintR = 0, TintG = 0, TintB = 0;
+    private static System.Windows.Media.Color TintColor
+    {
+        get
+        {
+            try { return (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(FlyoutTint ?? "#000000"); }
+            catch { return System.Windows.Media.Color.FromRgb(0, 0, 0); }
+        }
+    }
+
+    private static byte CardAlpha => FlyoutTintEnabled ? (byte)Math.Round(255 * Math.Clamp(FlyoutOpacity, 0.30, 1.0)) : (byte)0;
 
     public static void ApplyCardTint(System.Windows.Controls.Border card)
     {
-        card.Opacity = 1;
-        // Нелинейная кривая (beam): поверх тёмного акрила линейная alpha сжимает
-        // верх диапазона (240↔205 = 2-11 уровней яркости — ниже порога восприятия),
-        // гамма 1.35 раздвигает верх, слайдер даёт заметный визуальный сдвиг.
-        var alpha = (byte)Math.Round(255 * Math.Pow(Math.Clamp(FlyoutOpacity, 0.30, 1.0), 1.35));
-        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(alpha, TintR, TintG, TintB));
+        var alpha = CardAlpha;
+        var tc = TintColor;
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(alpha, tc.R, tc.G, tc.B));
         brush.Freeze();
         card.Background = brush;
         Log.Write($"tint: card={card.Name} alpha={alpha} opacity={FlyoutOpacity:0.###}");
     }
 
-    public static void ApplyAppearance(MicaWPF.Controls.MicaWindow window, System.Windows.Controls.Border card)
+    public static void ApplyAppearance(System.Windows.Window window, System.Windows.Controls.Border card)
     {
-        if (!AppearanceCards.TryGetValue(window, out _)) AppearanceCards.Add(window, card);
-        var backdrop = FlyoutBackdropBlur ? MicaWPF.Core.Enums.BackdropType.Acrylic : MicaWPF.Core.Enums.BackdropType.None;
-        window.SystemBackdropType = backdrop;
-        MicaWPF.Core.Extensions.WindowExtension.EnableBackdrop(window, backdrop); // безусловно: смена на видимом окне иначе не применяется
-        ApplyCardTint(card);
+        if (!AppearanceCards.TryGetValue(window, out _))
+        {
+            AppearanceCards.Add(window, card);
+            ApplyWindowThemeResources(window);
+        }
+
+        // The layered foreground has exactly one WPF tint until a correctly sized host is ready.
+        // Do not create its HWND here or mutate its native region during the first layout.
+        // Без тинта фон приглушается эффектом в хосте, поэтому хост нужен и при 0 px.
+        var radius = FlyoutTintEnabled ? Math.Max(0, FlyoutBlurRadius) : Math.Max(1, FlyoutBlurRadius);
+        if (radius == 0)
+        {
+            if (BlurHosts.TryGetValue(window, out var existing)) existing.Disable();
+            ApplyCardTint(card);
+            return;
+        }
+
+        var host = BlurHosts.GetValue(window, w => new FlyoutBlurHost(w, card));
+        host.Apply(radius, CardAlpha, TintColor, FlyoutTintEnabled ? 0 : NoTintDim);
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MicaWPF.Controls.MicaWindow, System.Windows.Controls.Border> AppearanceCards = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Windows.Window, FlyoutBlurHost> BlurHosts = new();
+
+    private static void ApplyWindowThemeResources(System.Windows.Window window)
+    {
+        void Set(string key, string color) => window.Resources[key] =
+            new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(color));
+        // Тёмная палитра без вариантов: светлой темы больше нет.
+        Set("Pressed", "#3DFFFFFF");
+        Set("Surface", "#F00D0D0D");
+        Set("Stroke", "#2E262626");
+        Set("Ink", "#EAEAEA");
+        Set("Secondary", "#B8B8B8");
+        Set("Muted", "#8A8A8A");
+        Set("Accent", "#FFFFFF");
+        Set("Track", "#2E8A8A8A");
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Windows.Window, System.Windows.Controls.Border> AppearanceCards = new();
+
+    /// <summary>Явно спрятать стеклянный хост флайаута (страховка гонки при скрытии).</summary>
+    internal static void HideHost(System.Windows.Window window)
+    {
+        if (BlurHosts.TryGetValue(window, out var host)) host.HideHost();
+    }
 
     internal static void RefreshVisibleAppearance()
     {
@@ -131,6 +179,11 @@ internal static class FlyoutHost
             MediaService.Instance.TrackStarted -= OnTrackStarted;
             MediaService.Instance.Dispose();
             VolumeService.Instance.Dispose();
+            // Окна держат HWND и подписки до Close, не до GC.
+            try { _media?.Close(); } catch { }
+            try { _locks?.Close(); } catch { }
+            try { _nextUp?.Close(); } catch { }
+            try { _volume?.Close(); } catch { }
             _media = null;
             _locks = null;
             _nextUp = null;

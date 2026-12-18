@@ -1,47 +1,51 @@
-# KikiShell
+English | [Русский](README.ru.md)
 
-Нативное приложение для настройки оболочки Windows. Цель — собрать часто используемые возможности TranslucentTB и модов Windhawk в одном приложении и снизить фоновую нагрузку. Полная совместимость с каталогом Windhawk не входит в первый релиз.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+    <img src="docs/banner-light.svg" alt="KikiShell" width="340">
+  </picture>
+</p>
 
-## Первый сценарий
+<p align="center"><strong>Native Windows 11 shell customization suite — taskbar, flyouts, and system monitoring in one lightweight app.</strong></p>
 
-**Панель задач → предпросмотр → сохранение профиля.** Общий, светлый и тёмный профили Windows сохраняются в `%LOCALAPPDATA%\KikiShell\editor.json`. Импорт TranslucentTB только читает исходный файл. Изменение панели вызывается отдельной кнопкой и требует нативного компонента; цвет тона и цвет/толщина линии пока относятся только к предпросмотру. KikiFlyouts включает медиа, Lock Keys, Next Up, громкость и микшер. Параметр `--tray` запускает приложение без главного окна.
+<p align="center">
+  <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows-11%20x64-0078D6.svg">
+  <img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-512BD4.svg">
+  <a href="https://github.com/kiki-koteyka/KikiShell/releases"><img alt="GitHub Releases" src="https://img.shields.io/badge/releases-GitHub-007ec6.svg"></a>
+</p>
 
-Сборка и запуск на Windows x64 с .NET 10 Desktop Runtime:
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#get-kikishell">Get KikiShell</a> ·
+  <a href="#data">Data</a> ·
+  <a href="#third-party-notices">Third-party notices</a>
+</p>
 
-```powershell
-dotnet build .\src\KikiShell.App\KikiShell.App.csproj -c Release
-.\src\KikiShell.App\bin\Release\net10.0-windows10.0.22000.0\KikiShell.App.exe
-dotnet run --project .\tests\KikiShell.Checks.csproj -c Release
-```
+## Features
 
-Для проверки импорта реального файла TranslucentTB добавьте `-- --local` к команде тестов. `powershell -NoProfile -File .\tests\Test-EditorWindow.ps1` проверяет нативное окно на ноутбуке с текущим профилем TranslucentTB (размытие 9, штатный фон в «Представлении задач»). Скрипт не сохраняет правки; `-LeaveOpen` оставляет новое окно открытым после прогона. Самодостаточная публикация для разработки не требуется.
+| Module | What you get |
+| --- | --- |
+| **KikiTB** | Taskbar appearance via native `KikiTbSvc` (C++/WinRT): Blur, Transparent, Tinted, and Windows Default modes, shared blur radius slider, taskbar border toggle, separate light/dark Windows theme profiles, icon dock animation, and read-only TranslucentTB config import. |
+| **KikiFlyouts** | Native tray flyouts: volume (Teeth / Ribbon / M3 styles), per-app volume mixer, media controls (SMTC), Lock Keys indicators, and Next Up. Supports KikiTB blur scale, backdrop tint color with recent history and a «No tint» mode, and backdrop opacity. |
+| **KikiMon** | System performance monitoring (CPU / GPU / RAM) with a tray ring indicator and an optional desktop widget. |
+| **Profiles** | Persistent settings and theme profiles stored locally in `%LOCALAPPDATA%\KikiShell\editor.json`. |
+| **Updates** | Manual update check via GitHub Releases (`KikiShell-win-x64.zip`). |
 
-[Первый HTML-прототип](prototypes/KikiShell.html) — архивная концепция. В нативном Graphite Mono переключатель сцены расположен над предпросмотром, параметры — в инспекторе, а «Отменить» и «Сохранить предпросмотр» — в закреплённой нижней строке. Обновления открываются отдельной секцией. Переходы предпросмотра и подсветки кнопок окна отключаются при системном запрете анимаций. Состояния кнопки закрытия и узкую раскладку проверяет `dotnet run --project .\tests\WindowChecks\KikiShell.WindowChecks.csproj -c Release`. Для будущих жестов: прямое движение 1:1, пружина только после отпускания, Reduced Motion без отскока, альтернатива мышью и клавиатурой.
+## Get KikiShell
 
-Снять локальный baseline без записи в реестр и без изменения оригинальных конфигов: `powershell -NoProfile -File .\tools\Get-KikiShellBaseline.ps1`. Скрипт печатает JSON; фактический профиль хранить локально, не прикладывать к релизу.
+Download the latest build from [GitHub Releases](https://github.com/kiki-koteyka/KikiShell/releases).
 
-## Предлагаемая структура
+| Asset | How to run |
+| --- | --- |
+| **`KikiShell-win-x64.zip`** | Self-contained Windows 11 x64 build (no .NET Runtime required). Unzip to any folder and run `KikiShell.App.exe`. Pass `--tray` (`KikiShell.App.exe --tray`) to start minimized to the system tray. |
 
-| Путь | Ответственность |
-|---|---|
-| `prototypes/` | Самодостаточные макеты, не часть поставляемого приложения. |
-| `src/KikiShell.App/` | Нативный WPF/.NET 10 x64: профили, предпросмотр и ручная проверка обновлений. |
-| `src/KikiShell.Runtime/` | Лёгкий фоновый Win32-процесс только если эффекту необходимо сопровождение; без UI-зависимостей и постоянного опроса. Первый кандидат — C++. |
-| `tests/` | Тесты профилей и восстановления; сценарии интеграции, в том числе перезапуск Explorer и отключение эффекта. |
-| `benchmarks/` | Сценарии измерений, сырые результаты и воспроизводимая методика. |
-| `memory/` | [Рабочий журнал](memory/worklog.md), обновляемый последним действием перед ответом. |
+## Data
 
-Папки исходников, тестов и замеров создаются по мере появления рабочего кода. Решение о стеке уточняется после первого измеряемого прототипа. Начальная цель совместимости — Windows 11 x64; конкретные поддерживаемые сборки определяются по результатам испытаний. UI не применяет изменения самостоятельно: эта ответственность у адаптера системной поверхности. Если сопровождение действительно необходимо, адаптер запускается внутри Runtime; интерфейс получает подтверждённый результат. Неподдерживаемая сборка оставляет систему без изменений.
+| Item | Path |
+| --- | --- |
+| Settings & profiles | `%LOCALAPPDATA%\KikiShell\editor.json` |
 
-## Порядок работы
+## Third-party notices
 
-1. Испытания идут на ноутбуке без виртуалки. Сначала — редактор и операции только с его локальным профилем. Реальные изменения оболочки проверяются по одному, после согласования способа применения и отката. Документированный публичный механизм произвольного размытия системной панели пока не подтверждён.
-2. Соединить эффект с нативным экраном: изменения предварительно видны только в редакторе, затем применяются явно. Проверить ошибку применения, восстановление, закрытие окна, перезапуск Explorer и масштаб 100/150%.
-3. Снять базовую линию и сравнить с TranslucentTB и/или Windhawk при одинаковом эффекте на той же сборке Windows. Снять разницу с чистой системой по private bytes, private working set, CPU и пробуждениям в простое при закрытом UI; отдельно измерить холодный старт окна и p95 времени применения. Учитывать прирост в Explorer/DWM и проверять повторяемость нескольких прогонов. Численные цели устанавливаются после первых замеров.
-4. По очереди добавить анимацию дока, привязку окон и оконные эффекты, затем медиа/микшер и обои. Для каждого модуля: границы поддержки, отключение и восстановление, проверка регрессий и стоимость в фоне.
-
-## Поставка и обновления
-
-Одна переносимая папка `KikiShell/` в ZIP из GitHub Releases. Один EXE — только если это не усложняет обновление и не вынуждает грузить UI в фоновый процесс. Конфиг отдельно от заменяемых бинарников. До первого публичного релиза: проверка обновлений по требованию и затем по расписанию с явным согласием на установку, проверка подписи пакета доверенным ключом, распаковка в отдельную папку и откат к предыдущей версии при неудачном старте. Ручная проверка реализована: приложение ищет стабильный релиз и `KikiShell-win-x64.zip`, показывает заметки и ссылку, но не устанавливает пакет. Для проверки публичного канала перед запуском задайте `KIKISHELL_GITHUB_REPOSITORY` в формате `владелец/репозиторий`. Без переменной запрос не отправляется. Локальный Git инициализирован; удалённый репозиторий и канал релизов пока не настроены.
-
-Задача считается закрытой, когда сценарий проверен, результат и ограничения записаны, а следующий шаг понятен. Рабочие правила для сессий — в [AGENTS.md](AGENTS.md).
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

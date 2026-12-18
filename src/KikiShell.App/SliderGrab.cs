@@ -102,13 +102,16 @@ public static class SliderGrab
 
     private static void EndDrag()
     {
-        if (_activeThumb is { } thumb)
-        {
-            try { thumb.ReleaseMouseCapture(); } catch { }
-            thumb.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
-        }
+        // Атомарный сброс ДО ReleaseMouseCapture: синхронный LostMouseCapture иначе
+        // входит в EndDrag повторно и поднимает второй DragCompleted.
+        var thumb = _activeThumb;
         _active = null;
         _activeThumb = null;
+        if (thumb is { } t)
+        {
+            try { t.ReleaseMouseCapture(); } catch { }
+            t.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+        }
     }
 
     private static double ValueFromPoint(System.Windows.Point point, Track track, Thumb thumb, Slider slider)

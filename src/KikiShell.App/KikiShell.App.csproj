@@ -25,4 +25,14 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2651.64" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.3.2" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\KikiTbSvc\out\KikiTbSvc29.dll" Condition="Exists('..\KikiTbSvc\out\KikiTbSvc29.dll') and '$(SkipKikiTbCopy)' != 'true'">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>KikiTbSvc29.dll</Link>
+    </None>
+    <None Include="..\KikiTbSvc\out\KikiTbInject.exe" Condition="Exists('..\KikiTbSvc\out\KikiTbInject.exe') and '$(SkipKikiTbCopy)' != 'true'">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>KikiTbInject.exe</Link>
+    </None>
+  </ItemGroup>
 </Project>

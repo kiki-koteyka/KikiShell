@@ -7,7 +7,7 @@ using KikiShell.App.Services;
 namespace KikiShell.App.Windows;
 
 /// <summary>Compact "now playing" popup shown briefly when the track changes.</summary>
-public partial class NextUpWindow : MicaWPF.Controls.MicaWindow
+public partial class NextUpWindow : System.Windows.Window
 {
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(2.8) };
     private readonly FlyoutMotion _motion;
@@ -48,7 +48,7 @@ public partial class NextUpWindow : MicaWPF.Controls.MicaWindow
     private void Position()
     {
         var work = FlyoutWindowStyle.WorkAreaNearCursor();
-        Left = work.Right - ActualWidth - 16;
+        Left = work.Left + (work.Width - ActualWidth) / 2; // по центру над таскбаром
         Top = work.Bottom - ActualHeight - 84;
     }
 

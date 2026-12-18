@@ -13,8 +13,9 @@ namespace KikiShell.App;
 internal sealed class KikiTb
 {
     private const uint CommandMagic = 0x4B544232; // 'KTB2'
-    // Beam 2.4: сериализация всех команд — один слот MMF без request ID.
+    // Сериализация всех команд — один слот MMF; requestId отсекает устаревший Done после таймаута (K-01).
     private static readonly object SendLock = new object();
+    private static uint _requestId;
     private const uint CmdApply = 1;
     private const uint CmdRestore = 2;
     private const uint CmdBorder = 3;
@@ -32,6 +33,7 @@ internal sealed class KikiTb
         public uint ClientPid;
         public int Result;
         public int BlurRadiusX10;
+        public uint RequestId;
     }
 
     private const string SharedName = "Local\\KikiTbShared2";
@@ -97,7 +99,9 @@ internal sealed class KikiTb
         };
         using var process = Process.Start(start);
         if (process is null) return false;
-        if (!process.WaitForExit(40000)) { process.Kill(); return false; }
+        // K-02: инжектор внутри ждёт ready до 90 с (InstallTAP легально до 60 с) —
+        // убивать его раньше собственного бюджета нельзя, DLL уже в explorer.
+        if (!process.WaitForExit(110000)) { process.Kill(); return false; }
         return process.ExitCode == 0;
     }
 
@@ -105,32 +109,53 @@ internal sealed class KikiTb
     {
         lock (SendLock)
         {
-        Log.Write($"Send: cmd={command} brush={brush} color={color} r={blurRadiusX10}\n");
-        using var mmf = MemoryMappedFile.OpenExisting(SharedName);
-        using var cmd = EventWaitHandle.OpenExisting(CmdEventName);
-        using var done = EventWaitHandle.OpenExisting(DoneEventName);
-        using var view = mmf.CreateViewAccessor(0, Marshal.SizeOf<SharedCommand>());
+            Log.Write($"Send: cmd={command} brush={brush} color={color} r={blurRadiusX10}\n");
+            try
+            {
+                using var mmf = MemoryMappedFile.OpenExisting(SharedName);
+                using var cmd = EventWaitHandle.OpenExisting(CmdEventName);
+                using var done = EventWaitHandle.OpenExisting(DoneEventName);
+                using var view = mmf.CreateViewAccessor(0, Marshal.SizeOf<SharedCommand>());
 
-        var value = new SharedCommand
-        {
-            Magic = CommandMagic,
-            Command = command,
-            Brush = brush,
-            Color = color,
-            ClientPid = (uint)Environment.ProcessId,
-            Result = 0,
-            BlurRadiusX10 = blurRadiusX10,
-        };
-        view.Write(0, ref value);
-        cmd.Set();
-        if (!done.WaitOne(10000))
-        {
-            Log.Write($"Send: cmd={command} TIMEOUT\n");
-            return (false, unchecked((int)0x8007000E));
-        }
-        view.Read(0, out value);
-        Log.Write($"Send: cmd={command} result=0x{value.Result:X8}\n");
-        return (value.Result == 0, value.Result);
+                // K-01: уникальный id на команду; после ResetEvent устаревший Done от
+                // предыдущей команды не может быть принят за ответ на текущую.
+                var requestId = Interlocked.Increment(ref _requestId);
+                var value = new SharedCommand
+                {
+                    Magic = CommandMagic,
+                    Command = command,
+                    Brush = brush,
+                    Color = color,
+                    ClientPid = (uint)Environment.ProcessId,
+                    Result = 0,
+                    BlurRadiusX10 = blurRadiusX10,
+                    RequestId = requestId,
+                };
+                done.Reset();
+                view.Write(0, ref value);
+                cmd.Set();
+                var deadline = Environment.TickCount64 + 10000;
+                while (true)
+                {
+                    var wait = deadline - Environment.TickCount64;
+                    if (wait <= 0 || !done.WaitOne((int)wait))
+                    {
+                        Log.Write($"Send: cmd={command} TIMEOUT\n");
+                        return (false, unchecked((int)0x8007000E));
+                    }
+                    view.Read(0, out value);
+                    if (value.RequestId == requestId) break;
+                    Log.Write($"Send: cmd={command} stale done (id={value.RequestId} != {requestId}), waiting\n");
+                }
+                Log.Write($"Send: cmd={command} result=0x{value.Result:X8}\n");
+                return (value.Result == 0, value.Result);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Сервис не инжектнут или уже выгружен: это штатная ситуация, не исключение наверх.
+                Log.Write($"Send: cmd={command} unavailable ({ex.GetType().Name})\n");
+                return (false, unchecked((int)0x80070002)); // ERROR_FILE_NOT_FOUND
+            }
         }
     }
 
@@ -202,6 +227,13 @@ internal sealed class KikiTb
 
     public static (bool ok, int result) Restore() => Send(CmdRestore, 0, 0);
     public static (bool ok, int result) SetBorderVisibility(bool visible) => Send(CmdBorder, visible ? 1 : 0, 0);
+
+    // K-09: живость сервиса по наличию командного MMF (создаётся StartServer в explorer).
+    public static bool CommandChannelAlive()
+    {
+        try { using var _ = MemoryMappedFile.OpenExisting(SharedName); return true; }
+        catch { return false; }
+    }
     // packed: cpu | ram<<8 | gpu<<16.
     public static (bool ok, int result) SendStats(bool on, int cpu, int ram, int gpu) =>
         Send(CmdStats, on ? 1 : 0, cpu | (ram << 8) | (gpu << 16));
@@ -251,7 +283,9 @@ internal sealed class KikiTb
 
     public static int ToAbgr(byte r, byte g, byte b, byte a) => (a << 24) | (b << 16) | (g << 8) | r;
 
-    public static bool Inject(string injectorPath, string dllPath)
+    public static bool Inject(string injectorPath, string dllPath) => InjectWithExitCode(injectorPath, dllPath) == 0;
+
+    public static int InjectWithExitCode(string injectorPath, string dllPath)
     {
         Log.Write($"Inject: injector={injectorPath} dll={dllPath}\n");
         var start = new ProcessStartInfo(injectorPath, $"\"{dllPath}\"")
@@ -262,9 +296,10 @@ internal sealed class KikiTb
             RedirectStandardError = false,
         };
         using var process = Process.Start(start);
-        if (process is null) return false;
-        if (!process.WaitForExit(45000)) { process.Kill(); return false; }
-        return process.ExitCode == 0;
+        if (process is null) return -1;
+        // K-02: единый бюджет 110 с (инжектор ждёт ready до 90 с + запас).
+        if (!process.WaitForExit(110000)) { process.Kill(); return -1; }
+        return process.ExitCode;
     }
 
         public static (bool ok, int result, string error) InjectSafe()
@@ -277,7 +312,12 @@ internal sealed class KikiTb
         var dll = FindFile("KikiTbSvc.dll");
         var inj = FindFile("KikiTbInject.exe");
         if (dll is null || inj is null) return (false, -1, "Не найдены KikiTbSvc.dll / KikiTbInject.exe.");
-        if (!Inject(inj, dll)) return (false, -1, "Инжектор не смог загрузить KikiTbSvc в explorer. Проверьте artifacts\\kikitb.");
+        // K-06: инжектор различает «уже загружен и жив» (0), «загружен, но сервис мёртв» (5)
+        // и реальную ошибку; код 5 — нужен рестарт explorer, повторная инъекция не поможет.
+        var exitCode = InjectWithExitCode(inj, dll);
+        if (exitCode == 5)
+            return (false, -1, "Модуль KikiTB уже загружен в explorer, но сервис не отвечает. Перезапустите explorer (или перезайдите в сеанс) и повторите «Применить к Windows».");
+        if (exitCode != 0) return (false, -1, "Инжектор не смог загрузить KikiTbSvc в explorer. Проверьте artifacts\\kikitb.");
         // Дождаться готовности сервиса (до 35 сек).
         for (var i = 0; i < 350; i++)
         {

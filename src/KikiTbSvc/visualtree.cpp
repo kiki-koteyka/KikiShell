@@ -12,6 +12,7 @@
 #include <thread>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 
 using namespace winrt::Windows::UI::Xaml;
 using namespace winrt::Windows::UI::Xaml::Hosting;
@@ -35,8 +36,19 @@ namespace KikiTb {
             if (SUCCEEDED(hr)) {
                 hr = service->AdviseVisualTreeChange(self);
             }
-            if (self->m_ready) {
+            // K-03: готово = подписка на дерево состоялась; иначе инжектор честно оттаймаутится.
+            if (self->m_ready && SUCCEEDED(hr)) {
                 SetEvent(self->m_ready);
+            } else if (self->m_ready) {
+                HANDLE h = CreateFileW(L"C:\\KikiShell\\inject.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    char buf[96];
+                    sprintf_s(buf, "VisualTreeWatcher: advise failed hr=0x%08lX, ready NOT signaled\r\n",
+                        static_cast<unsigned long>(hr));
+                    DWORD w = 0; WriteFile(h, buf, static_cast<DWORD>(strlen(buf)), &w, nullptr);
+                    CloseHandle(h);
+                }
             }
         }).detach();
     }
@@ -202,14 +214,16 @@ namespace KikiTb {
                 if (!xamlRoot) return S_OK;
                 const auto root = xamlRoot.Content();
 
-                for (auto it = m_sources.begin(); it != m_sources.end();) {
+                // Снапшот: DockStart ниже может реентерабельно менять m_sources, итератор по нему инвалидировался.
+                std::vector<InstanceHandle> sources(m_sources.begin(), m_sources.end());
+                for (auto handle : sources) {
                     DesktopWindowXamlSource source = nullptr;
                     try {
-                        source = FromHandle<DesktopWindowXamlSource>(m_diagnostics.Get(), *it);
-                    } catch (...) { ++it; continue; }
+                        source = FromHandle<DesktopWindowXamlSource>(m_diagnostics.Get(), handle);
+                    } catch (...) { continue; }
                     UIElement content = nullptr;
                     try { content = source.Content(); }
-                    catch (const winrt::hresult_wrong_thread&) { ++it; continue; }
+                    catch (const winrt::hresult_wrong_thread&) { continue; }
                     if (content == root) {
                         auto native = source.as<IDesktopWindowXamlSourceNative>();
                         HWND window = nullptr;
@@ -227,10 +241,8 @@ namespace KikiTb {
                                 catch (...) {}
                             } else startFn();
                         }
-                        it = m_sources.erase(it);
+                        m_sources.erase(handle);
                         break;
-                    } else {
-                        ++it;
                     }
                 }
                 return S_OK;
